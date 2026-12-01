@@ -7,6 +7,8 @@
   },
   "scripts": {
     "build": "tsc --noEmit && vite build",
+    "db:init": "node --env-file-if-exists=.env init-db.ts",
+    "prestart": "npm run db:init",
     "start": "node --env-file-if-exists=.env server.ts",
     "dev": "npm run build && npm start",
     "test": "node --test pipeline.test.ts"
