@@ -11,7 +11,7 @@ function fields(text: string): string[] {
 }
 
 // Row numbers refer to the first physical line, including for quoted multiline fields.
-export async function* readCsv(input: NodeJS.ReadableStream): AsyncGenerator<ParsedRow> {
+export async function* readCsv(input: NodeJS.ReadableStream, onHeader?: (headers: string[]) => void): AsyncGenerator<ParsedRow> {
   const lines = createInterface({ input, crlfDelay: Infinity });
   let headers: string[] | undefined;
   let pending = "";
@@ -26,9 +26,10 @@ export async function* readCsv(input: NodeJS.ReadableStream): AsyncGenerator<Par
         if (!["Email", "First Name", "Title", "Company Name", "Company Website"].every(h => headers!.includes(h))) {
           throw new Error("The CSV needs Email, First Name, Title, Company Name and Company Website columns.");
         }
-        if (headers.includes("") || new Set(headers).size !== headers.length) {
+        if (headers.some(h => !h || h.includes("\0")) || new Set(headers).size !== headers.length) {
           throw new Error("Each CSV column needs a unique, non-empty heading.");
         }
+        onHeader?.(headers);
         continue;
       }
       if (pending && line) {
@@ -45,6 +46,11 @@ export async function* readCsv(input: NodeJS.ReadableStream): AsyncGenerator<Par
       if (!pending) start = lineNumber;
       const text = pending ? pending + "\n" + line : line;
       pending = "";
+      if (text.includes("\0")) {
+        yield { rowNumber: start, data: {}, error: "Record contains a null byte" };
+        rowCount++;
+        continue;
+      }
       let values: string[];
       try {
         values = fields(text);

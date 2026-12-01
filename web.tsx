@@ -600,29 +600,37 @@ function LeadPage({
   );
 }
 function Leads({ c }: { c: Detail }) {
-  const [filter, setFilter] = useState("qualified");
+  const [filters, setFilters] = useState({status: "", company_fit: "", title_fit: ""});
   const [page, setPage] = useState(1);
-  const url =
-    detailPath(c.id) +
-    "/leads?page=" +
-    page +
-    (filter ? "&status=" + filter : "");
+  const url = detailPath(c.id) + "/leads?" + new URLSearchParams({...filters, page: String(page)});
+  function changeFilter(key: keyof typeof filters, value: string) {
+    setFilters(current => ({...current, [key]: value}));
+    setPage(1);
+  }
   return (
     <section className="panel">
       <div className="table-tools">
         <label>
-          Show{" "}
+          Outcome{" "}
           <select
-            value={filter}
-            onChange={(e) => {
-              setFilter(e.target.value);
-              setPage(1);
-            }}
+            value={filters.status}
+            onChange={e => changeFilter("status", e.target.value)}
           >
-            <option value="qualified">Qualified leads</option>
             <option value="">All leads</option>
+            {["qualified","blank","malformed","duplicate","parse_error","company_no_fit","title_no_fit","personal","mismatch"].map(value =>
+              <option key={value} value={value}>{statusNames[value]}</option>)}
           </select>
         </label>
+        {(["company_fit", "title_fit"] as const).map(key => (
+          <label key={key}>{key === "company_fit" ? "Company fit" : "Title fit"}{" "}
+            <select value={filters[key]} onChange={e => changeFilter(key,e.target.value)}>
+              <option value="">All</option>
+              <option value="fit">Fit</option>
+              <option value="no_fit">No fit</option>
+              <option value="unscored">Unscored</option>
+            </select>
+          </label>
+        ))}
         {c.status === "complete" && (
           <a className="secondary" href={detailPath(c.id) + "/export"} download>
             Export qualified CSV

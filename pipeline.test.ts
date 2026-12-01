@@ -19,6 +19,18 @@ test("CSV records survive quoted line breaks and malformed neighbors", async () 
   assert.equal(results[3].data.Email, "two@acme.com");
 });
 
+test("a null byte is isolated to its source row and column order survives bad records", async () => {
+  const header = "First Name,Title,Company Name,Company Website,Email";
+  const source = [header, "Amy,Director,Example\0 Ltd,example.com,amy@example.com",
+    "Sam,Director,Example Ltd,example.com,sam@example.com"].join("\n");
+  let columns: string[] = [];
+  const rows = [];
+  for await (const row of readCsv(Readable.from([source]), current => { columns = current; })) rows.push(row);
+  assert.deepEqual(columns, header.split(","));
+  assert.deepEqual(rows.map(row => [row.rowNumber,row.error]), [[2,"Record contains a null byte"],[3,null]]);
+  assert.equal(rows[1].data.Email,"sam@example.com");
+});
+
 test("preprocessing keeps the first valid address once per campaign", () => {
   const seen = new Set<string>();
   for (const [email, expected] of [

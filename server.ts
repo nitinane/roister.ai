@@ -63,10 +63,9 @@ app.post('/api/campaigns', upload.fields([{name:'csv',maxCount:1},{name:'pdf',ma
           [campaign.id, JSON.stringify(batch)])
         batch.length = 0
       }
-      for await (const record of readCsv(createReadStream(csv.path))) {
+      for await (const record of readCsv(createReadStream(csv.path), columns => { headers = columns })) {
         if (++count > 100000) throw bad('Split files larger than 100,000 records into smaller campaigns.')
         const row = record.data
-        if (!record.error && !headers.length) headers = Object.keys(row)
         const original = { ...row }
         const reason = record.error ? null : preprocess(row,seen)
         const status = record.error ? 'parse_error' : reason?.replace('_email','') || 'pending'
@@ -74,7 +73,6 @@ app.post('/api/campaigns', upload.fields([{name:'csv',maxCount:1},{name:'pdf',ma
           company: row['Company Name'] || '',title: row.Title || '',status,original,parse_message:record.error })
         if (batch.length === 200) await flush()
       }
-      if (!headers.length) throw bad('The CSV needs a header and at least one readable lead row.')
       await flush()
       await client.query('UPDATE campaigns SET headers=$1 WHERE id=$2',[headers,campaign.id])
       await client.query('COMMIT')
@@ -133,9 +131,14 @@ app.post('/api/campaigns/:id/pause', async (_req,res) => {
 app.get('/api/campaigns/:id/leads', async (req,res) => {
   const id = res.locals.campaign.id, status = String(req.query.status || '')
   const page = Math.max(1, Math.min(100000, parseInt(String(req.query.page)) || 1))
-  const where = "WHERE campaign_id=$1 AND ($2='' OR status=$2)"
-  const {rows} = await pool.query(`SELECT line,email,first_name,company,title,company_fit,title_fit,status,parse_message FROM leads ${where} ORDER BY line LIMIT 50 OFFSET $3`,[id,status,(page-1)*50])
-  const total = await pool.query('SELECT count(*)::int n FROM leads '+where,[id,status])
+  const companyFit = String(req.query.company_fit || ''), titleFit = String(req.query.title_fit || '')
+  if (![companyFit,titleFit].every(value => ['', 'fit', 'no_fit', 'unscored'].includes(value))) throw bad('Invalid fit filter.')
+  const where = `WHERE campaign_id=$1 AND ($2='' OR status=$2)
+    AND ($3='' OR coalesce(company_fit,'unscored')=$3)
+    AND ($4='' OR coalesce(title_fit,'unscored')=$4)`
+  const filters = [id,status,companyFit,titleFit]
+  const {rows} = await pool.query(`SELECT line,email,first_name,company,title,company_fit,title_fit,status,parse_message FROM leads ${where} ORDER BY line LIMIT 50 OFFSET $5`,[...filters,(page-1)*50])
+  const total = await pool.query('SELECT count(*)::int n FROM leads '+where,filters)
   res.json({rows,total:total.rows[0].n})
 })
 app.get('/api/campaigns/:id/export', async (req,res) => {

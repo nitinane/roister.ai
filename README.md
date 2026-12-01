@@ -1,43 +1,101 @@
-# Lead Desk
+﻿# Lead Desk
 
-Lead Desk takes a lead CSV and an ideal customer profile (ICP) PDF and produces a qualified CSV. Each campaign keeps the two scoring prompts, every row's outcome and the counts behind its final list.
+Qualify a contact list against a client's ideal customer profile (ICP). Upload a CSV and a profile PDF, review the two scoring prompts, then inspect the rows that passed or dropped out. The exported CSV contains the qualified contacts in their original column order.
+
+![Completed campaign showing both fit decisions and the final outcome for each contact](docs/images/lead-results.png)
+
+*Example campaign with fictional contacts and fixed model responses. Mary qualifies. Owen works at a matching company but holds a different role. Sam's company fails the first check, so his title stays unscored.*
 
 ## Run locally
 
-Use Node.js 24, a UTF-8 PostgreSQL database (the assignment specifies Neon) and a chat-completions endpoint that supports JSON object responses. The database user needs permission to create tables and indexes.
+Use Node.js 24, a UTF-8 PostgreSQL database on Neon and a chat-completions model that supports JSON object responses. The database role needs permission to create tables and indexes.
 
-1. Run `npm ci` in this directory.
-2. Copy `.env.example` to `.env`. On Windows use `Copy-Item .env.example .env`.
-3. Set `DATABASE_URL` to the Neon connection string. Set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY` for your provider. The base URL ends before `/chat/completions`.
-4. Run `npm run dev` and open `http://localhost:3000`. This command builds the client and starts the server. Run it again after editing the client.
-5. Create a campaign with the CSV and a selectable-text ICP PDF. Review the generated prompts, adjust any criteria, and start qualification. Open Leads to inspect decisions and export the completed list.
+```sh
+git clone https://github.com/nitinane/roister.ai.git
+cd roister.ai
+npm ci
+```
 
-Run `npm test` for the cleaning, parsing and model-response tests. Run `npm run build` to type-check the client, server and worker and build the frontend.
+Copy `.env.example` to `.env` with `cp .env.example .env` or, in PowerShell, `Copy-Item .env.example .env`.
+
+| Setting | Value |
+| --- | --- |
+| `DATABASE_URL` | Neon connection string, including its SSL parameters |
+| `LLM_BASE_URL` | Provider's API base URL, such as `https://api.openai.com/v1` |
+| `LLM_MODEL` | Model ID available to your API key |
+| `LLM_API_KEY` | Server-side provider key |
+| `PORT` | Local HTTP port, default 3000 |
+
+Run `npm run dev` and open **http://localhost:3000**. This builds the React client, initializes the schema and starts Express and its worker. Run `npm test` for the pipeline checks and `npm run build` to type-check the project and build the client.
+
+## Campaign workflow
+
+1. **Import and clean.** Create a campaign with the lead CSV and a selectable-text ICP PDF. The importer records the original row number, normalizes the email, and marks blank, malformed and duplicate addresses. A bad CSV record gets its own error so processing can continue.
+2. **Review the targeting criteria.** The model reads the PDF and generates separate company and title prompts. Edit them before starting. For the supplied ICP, check the active *Market Research & Consulting Firms* segment, its 51–200 employee range, North America or Europe, and the primary and secondary buyer titles.
+3. **Score in order.** Company scoring uses attributes including industry, description, employee count and location. Only company passes enter title scoring. The worker submits the title, department and seniority against the saved title prompt.
+4. **Apply the final checks.** A lead must pass both scoring stages. The finalizer then checks the mailbox provider and company domain and cleans names on qualified rows. A public mailbox can pass when the company itself uses that provider's domain.
+5. **Inspect and export.** Overview reconciles the totals. Leads lets you combine outcome, company fit and title fit filters. A dash means that stage has no verdict. Export always downloads the full qualified list. The Prompts tab retains the criteria used for that campaign.
+
+![Prompt review screen with separate editable company and buyer criteria](docs/images/prompt-review.png)
+
+*The two prompts can be edited independently before scoring starts. The screenshot uses the same local demonstration campaign as the results table.*
 
 ## Architecture
 
-React serves the campaign views from one Node/Express origin. A random HTTP-only cookie identifies each browser workspace. Returning to the same browser restores its campaigns. Losing the cookie loses access to that workspace.
+```mermaid
+flowchart LR
+    UI["React campaign workspace"] -->|"Uploads, prompt edits, queries"| API["Node.js / Express"]
+    API -->|"Original rows and ICP text"| DB[("PostgreSQL · Neon")]
+    API -->|"Wake after import or start"| W["Background worker"]
+    W -->|"ICP or batch of company / role attributes"| M["Chat model API"]
+    M -->|"Prompts or fit decisions"| W
+    W -->|"Commit batch outcomes and cache"| DB
+    DB -->|"Counts, pages and cleaned rows"| API
+    API -->|"Progress and qualified CSV"| UI
+```
 
-| File | Responsibility |
+The browser and API share one origin. An HTTP-only cookie identifies the workspace. To reopen its campaigns, use the same browser profile. The worker runs inside the Node service and continues when the browser closes.
+
+| Source | What to follow |
 | --- | --- |
-| `server.ts` | Receives uploads on temporary disk, extracts PDF text, imports rows, checks workspace ownership, and serves summaries, paginated results and exports. |
-| `pipeline.ts` | Parses records, normalizes emails, builds model inputs, validates decisions and applies final cleaning rules. |
-| `worker.ts` | Generates editable prompts, then scores companies, scores titles for matching companies, and finalizes passing leads. |
-| `schema.sql` | Stores campaigns, original and cleaned lead rows, and cached decisions. |
-| `web.tsx` | Displays progress from committed database counts and sends edits, pause and resume requests. |
+| [server.ts](server.ts) | Upload transaction, workspace ownership, filters, summary and CSV response |
+| [pipeline.ts](pipeline.ts) | Record parsing, email and name rules, model inputs and response validation |
+| [worker.ts](worker.ts) | Stage transitions, per-campaign scoring cache and batch checkpoints |
+| [schema.sql](schema.sql) | Campaigns, lead rows, verdicts and indexes |
+| [web.tsx](web.tsx) | Prompt review, progress, row inspection and export |
 
-## Large lists and recovery
+### Large datasets and interrupted runs
 
-The importer streams CSV records, retains one set of normalized emails per upload and inserts 200 records at a time within a transaction. A bad record is saved with its source line and parsing error. A failed upload rolls back the campaign. Upload limits are 100,000 records, 160 MB for CSV and 8 MB for PDF.
+CSV records stream from temporary disk into PostgreSQL in groups of 200. The importer keeps one in-memory set of distinct emails per upload. Limits are 100,000 records, a 160 MB CSV and an 8 MB PDF. The results table reads 50 rows per page. Export streams 200 qualified rows at a time.
 
-An index on campaign, status and source line lets the worker fetch the next eligible batch. Each model request carries up to 12 distinct company records or 32 distinct role records. Repeated evidence with the same prompt reuses a campaign-scoped decision. A model response must account for every requested record ID exactly once. The finalizer applies the mailbox and company-domain checks to leads that passed both stages. It saves the cleaned version alongside the original fields.
+The worker fetches eligible rows by campaign, stage and source line. A batch contains up to 12 company records or 32 role records. Identical evidence and prompts reuse a verdict within that campaign. Model latency therefore depends on the number of distinct inputs as well as provider rate limits.
 
-Each batch commits its decisions, cache entries and row updates together. A worker lock prevents competing processes from scoring the same campaign concurrently. Pause takes effect at a batch boundary. After a process restart, the worker resumes from saved row statuses. If a model call fails, the campaign displays the error and can retry that stage. A crash after the model answers but before the database commits can repeat that one model call.
+Each batch commits row updates and cache entries together. Pause takes effect between batches. A restart picks up the next eligible rows from PostgreSQL. If the provider answers just before a process crash, that uncommitted batch can incur another API call.
 
-The browser reads 50 rows per page. CSV export reads 200 qualified rows at a time in source order and preserves the original column order. Cells that could be interpreted as spreadsheet formulas receive a leading apostrophe.
+## Evaluation checks
 
-## Hosting
+The brief specifies evaluation with the supplied list and a larger list of the same structure. These checks translate its requirements into observable results. Use the assignment's [sample CSV](https://drive.google.com/file/d/12aKuihHGMnJW21Tq_ahVDz6p_JX5qZXq/view) and [ICP PDF](https://drive.google.com/file/d/1RtsTcoR5cbp6tIVpVKRzIYxmIKxheJnu/view).
 
-Deploy this directory as a long-running Node web service with HTTPS. Use Node 24, build with `npm ci --include=dev && npm run build`, and start with `npm start`. Configure the database and model variables from `.env.example` as host secrets and set `NODE_ENV=production`. The server uses the host-provided `PORT`. Keep the service running during evaluation so the worker can finish even after the browser closes. Set a provider spending limit appropriate for the evaluation workload.
+| Check | How to evaluate it | Expected result |
+| --- | --- | --- |
+| Preprocessing | Upload the supplied CSV and inspect Overview. | 337 imported, 114 blank, 6 malformed, 7 duplicate, 0 parse errors and **210 eligible for company scoring**. |
+| Import recovery | Put a record with too few fields between two valid records. | The row appears under Import error with its source line and reason. The following lead is processed. |
+| Prompt generation and edits | Compare the two generated prompts with the active segment in the PDF. Edit a criterion and start. | Prompts retains the edited text used for the run. Review a few company and title decisions against those criteria. |
+| Stage ordering | Filter Company fit to No fit and Title fit to Unscored. | Company rejections have no title verdict. Only rows with two fit verdicts reach the domain checks. |
+| Domain and name rules | For otherwise passing leads, try a Gmail address at Acme, a Gmail address at Gmail, and an acme.io address at acme.com. | The first drops as personal. The provider exception and same-company TLD variation pass. “Dr. Mary Ann” exports as “Mary”. “Jane Smith” stays intact. |
+| Persistence and export | Refresh a completed campaign and select Qualified. Count data records in the downloaded CSV. | Export count equals Final qualified leads. Original headers and source order are preserved. |
+| Scale and recovery | Run a larger CSV, pause mid-stage, resume, and restart the service after a batch commits. | Committed rows retain their verdicts. Processing finishes and the export reconciles with the saved list. |
 
-Before submitting the public app and repository links, run a small campaign through the hosted app, review its classification decisions and open its exported CSV.
+For a completed run, **after cleaning = company fit + company no fit**, **company fit = title fit + title no fit**, and **title fit = personal email + domain mismatch + qualified**. These checks also work on an evaluator's unfamiliar dataset.
+
+Local verification covered the supplied CSV and a 30,000-row synthetic upload with repeated scoring inputs using PostgreSQL and a test model endpoint. Those runs exercised processing and export. Live classification quality still needs a review against the ICP using the deployment's configured model.
+
+## Deployment and submission
+
+Run the app as a long-lived Node 24 web service with HTTPS and a Neon database. Set the four database and model variables above as host secrets, set `NODE_ENV=production`, and use the port supplied by the host.
+
+| Build command | Start command |
+| --- | --- |
+| `npm ci --include=dev && npm run build` | `npm start` |
+
+The submission requires the public repository and a working app URL that stays available throughout evaluation. Before submitting, open the hosted app in a fresh browser workspace and run the supplied files through prompt review, scoring and CSV export.
