@@ -66,16 +66,23 @@ test("only company attributes and role evidence reach classification", () => {
 });
 
 test("model decisions must form a complete mapping, independent of reply order", async t => {
-  const original = {key: process.env.LLM_API_KEY, model: process.env.LLM_MODEL};
+  const original = {key: process.env.LLM_API_KEY, model: process.env.LLM_MODEL, base: process.env.LLM_BASE_URL};
   process.env.LLM_API_KEY = "test-only";
-  process.env.LLM_MODEL = "test-only";
+  delete process.env.LLM_MODEL;
+  delete process.env.LLM_BASE_URL;
   t.after(() => {
-    for (const [key,val] of [["LLM_API_KEY",original.key],["LLM_MODEL",original.model]] as const) {
+    for (const [key,val] of [["LLM_API_KEY",original.key],["LLM_MODEL",original.model],["LLM_BASE_URL",original.base]] as const) {
       if (val === undefined) delete process.env[key]; else process.env[key] = val;
     }
   });
   let response: unknown = {results:[{id:1,verdict:"no_fit"},{id:0,verdict:"fit"}]};
-  t.mock.method(globalThis,"fetch", async () => Response.json({choices:[{message:{content:JSON.stringify(response)}}]}));
+  t.mock.method(globalThis,"fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "https://api.groq.com/openai/v1/chat/completions");
+    const body = JSON.parse(String(init.body));
+    assert.equal(body.model, "openai/gpt-oss-20b");
+    assert.deepEqual(body.response_format, {type: "json_object"});
+    return Response.json({choices:[{message:{content:JSON.stringify(response)}}]});
+  });
   assert.deepEqual(await classify("Target directors", [{Title:"Director"},{Title:"Intern"}]), ["fit","no_fit"]);
   response = {results:[{id:0,verdict:"fit"},{id:0,verdict:"no_fit"}]};
   await assert.rejects(() => classify("rule", [{},{}]), /duplicate/);

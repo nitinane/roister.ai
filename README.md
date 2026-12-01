@@ -21,10 +21,12 @@ Copy `.env.example` to `.env` with `cp .env.example .env` or, in PowerShell, `Co
 | Setting | Value |
 | --- | --- |
 | `DATABASE_URL` | Neon connection string, including its SSL parameters |
-| `LLM_BASE_URL` | Provider's API base URL, such as `https://api.openai.com/v1` |
-| `LLM_MODEL` | Model ID available to your API key |
-| `LLM_API_KEY` | Server-side provider key |
+| `LLM_BASE_URL` | Groq endpoint, defaults to `https://api.groq.com/openai/v1` |
+| `LLM_MODEL` | Defaults to `openai/gpt-oss-20b` for prompt generation and both scoring stages |
+| `LLM_API_KEY` | Server-side key from your [Groq console](https://console.groq.com/keys) |
 | `PORT` | Local HTTP port, default 3000 |
+
+Use a Groq Free Plan organization for free inference within its request and token allowances. Large campaigns may span more than one quota window. If a campaign stops on a rate limit, retry after the window resets to resume from the last committed batch. [Groq rate limits](https://console.groq.com/docs/rate-limits)
 
 Run `npm run dev` and open **http://localhost:3000**. This builds the React client, initializes the schema and starts Express and its worker. Run `npm test` for the pipeline checks and `npm run build` to type-check the project and build the client.
 

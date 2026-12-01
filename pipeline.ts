@@ -143,8 +143,8 @@ export function companyEvidence(row: LeadRow) { return evidence(row, companyFiel
 export function titleEvidence(row: LeadRow) { return evidence(row, ["Title", "Department", "Seniority"]); }
 
 async function chat(system: string, payload: unknown): Promise<unknown> {
-  const { LLM_API_KEY, LLM_MODEL, LLM_BASE_URL = "https://api.openai.com/v1" } = process.env;
-  if (!LLM_API_KEY || !LLM_MODEL) throw new Error("Configure LLM_API_KEY and LLM_MODEL before processing.");
+  const { LLM_API_KEY, LLM_MODEL = "openai/gpt-oss-20b", LLM_BASE_URL = "https://api.groq.com/openai/v1" } = process.env;
+  if (!LLM_API_KEY) throw new Error("Set LLM_API_KEY to your provider API key before processing.");
   const url = LLM_BASE_URL.replace(/\/+$/, "") + "/chat/completions";
   for (let attempt = 0; ; attempt++) {
     const response = await fetch(url, {
@@ -160,7 +160,8 @@ async function chat(system: string, payload: unknown): Promise<unknown> {
       await response.body?.cancel();
       if (attempt < 2 && (response.status === 429 || response.status >= 500)) {
         const delay = Number(response.headers.get("retry-after")) * 1000 || 1000 * 2 ** attempt;
-        await new Promise(resolve => setTimeout(resolve, Math.min(delay, 20_000)));
+        if (delay > 60_000) throw new Error(`Provider quota reached. Retry processing in ${Math.ceil(delay / 60_000)} minutes.`);
+        await new Promise(resolve => setTimeout(resolve, delay));
         continue;
       }
       throw new Error(`Model API returned HTTP ${response.status}. Check the provider configuration and quota.`);
