@@ -153,6 +153,17 @@ export function outsideHeadcount(prompt: string, item: LeadRow): boolean {
   return count !== undefined && !bands.some(b=>Number(count)>=Number(b![1]) && Number(count)<=Number(b![2]));
 }
 
+export class ProviderRateLimit extends Error {
+  retryAt: Date;
+  constructor(header: string | null) {
+    super("Provider rate limit reached");
+    const seconds = header?.trim();
+    const until = seconds && /^\d+(\.\d+)?$/.test(seconds)
+      ? Date.now() + Number(seconds) * 1000 : Date.parse(header ?? "");
+    this.retryAt = new Date(Number.isFinite(until) && until > Date.now() && until <= 8.64e15 ? until : Date.now() + 60_000);
+  }
+}
+
 async function chat(system: string, payload: unknown, schema?: object): Promise<unknown> {
   const { LLM_API_KEY, LLM_MODEL = "openai/gpt-oss-20b", LLM_BASE_URL = "https://api.groq.com/openai/v1" } = process.env;
   if (!LLM_API_KEY) throw new Error("Set LLM_API_KEY to your provider API key before processing.");
@@ -171,9 +182,10 @@ async function chat(system: string, payload: unknown, schema?: object): Promise<
     });
     if (!response.ok) {
       await response.body?.cancel();
-      if (attempt < 2 && (response.status === 429 || response.status >= 500)) {
+      if (response.status === 429) throw new ProviderRateLimit(response.headers.get("retry-after"));
+      if (attempt < 2 && response.status >= 500) {
         const delay = Number(response.headers.get("retry-after")) * 1000 || 1000 * 2 ** attempt;
-        if (delay > 60_000) throw new Error(`Provider quota reached. Retry processing in ${Math.ceil(delay / 60_000)} minutes.`);
+        if (delay > 60_000) throw new Error(`Model API returned HTTP ${response.status}. Retry later.`);
         await new Promise(resolve => setTimeout(resolve, delay));
         continue;
       }

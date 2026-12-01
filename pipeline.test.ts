@@ -1,7 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
-import { classify, cleanRow, companyEvidence, generatePrompts, outsideHeadcount, postCheck, preprocess, readCsv, titleEvidence } from "./pipeline.ts";
+import { classify, cleanRow, companyEvidence, generatePrompts, outsideHeadcount, postCheck, preprocess, ProviderRateLimit, readCsv, titleEvidence } from "./pipeline.ts";
+
+test("rate limits preserve numeric and HTTP-date retry deadlines and default to a minute", () => {
+  const now = Date.now();
+  assert.ok(new ProviderRateLimit("780").retryAt.getTime() >= now + 780_000);
+  const deadline = new Date(now + 90_000).toUTCString();
+  assert.equal(new ProviderRateLimit(deadline).retryAt.getTime(), Date.parse(deadline));
+  assert.ok(new ProviderRateLimit(null).retryAt.getTime() >= now + 60_000);
+});
 
 test("CSV records survive quoted line breaks and malformed neighbors", async () => {
   const source = [

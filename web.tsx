@@ -16,6 +16,7 @@ type Detail = Campaign & {
   csv_name: string;
   pdf_name: string;
   error?: string;
+  retry_at?: string;
   resume_stage?: string;
   counts: Record<string, number>;
 };
@@ -799,11 +800,12 @@ function CampaignPage({ id, section }: { id: string; section: string }) {
       {(actionError || error || c.error) && (
         <Problem
           message={actionError || error || c.error || ""}
-          retry={reload}
+          retry={actionError || error ? reload : undefined}
         />
       )}
       {processing ? (
         <>
+          {c.retry_at && <p role="status">Provider rate limit reached. Processing will retry automatically at {new Date(c.retry_at).toLocaleTimeString()}. Your progress is saved.</p>}
           <Progress c={c} />
           <div className="actions">
             <button onClick={pause} disabled={busy}>

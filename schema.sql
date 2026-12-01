@@ -16,6 +16,7 @@ create table if not exists campaigns (
 );
 
 create index if not exists campaigns_by_owner on campaigns(owner, created_at desc);
+alter table campaigns add column if not exists retry_at timestamptz;
 
 create table if not exists upload_parts (
   owner text not null,

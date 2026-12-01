@@ -97,7 +97,7 @@ app.post('/api/campaigns', upload.fields([{name:'csv',maxCount:1},{name:'pdf',ma
 
 app.use('/api/campaigns/:id', async (req,res,next) => {
   if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(req.params.id)) throw bad('Campaign not found.',404)
-  const result = await pool.query(`SELECT id,name,status,created_at,company_prompt,title_prompt,csv_name,pdf_name,error,resume_stage,headers
+  const result = await pool.query(`SELECT id,name,status,created_at,company_prompt,title_prompt,csv_name,pdf_name,error,resume_stage,retry_at,headers
     FROM campaigns WHERE id=$1 AND owner=$2`, [req.params.id,res.locals.owner])
   if (!result.rowCount) throw bad('Campaign not found.',404)
   res.locals.campaign = result.rows[0]

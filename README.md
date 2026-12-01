@@ -26,7 +26,7 @@ Copy `.env.example` to `.env` with `cp .env.example .env` or, in PowerShell, `Co
 | `LLM_API_KEY` | Server-side key from your [Groq console](https://console.groq.com/keys) |
 | `PORT` | Local HTTP port, default 3000 |
 
-Use a Groq Free Plan organization for free inference within its request and token allowances. Large campaigns may span more than one quota window. If a campaign stops on a rate limit, retry after the window resets to resume from the last committed batch. [Groq rate limits](https://console.groq.com/docs/rate-limits)
+Use a Groq Free Plan organization for free inference within its request and token allowances. Large campaigns may span more than one quota window. On a provider rate limit, the worker saves the retry time in Neon and resumes from the last committed batch automatically. The campaign page shows the scheduled retry time. [Groq rate limits](https://console.groq.com/docs/rate-limits)
 
 Run `npm run dev` and open **http://localhost:3000**. This builds the React client, initializes the schema and starts Express and its worker. Run `npm test` for the pipeline checks and `npm run build` to type-check the project and build the client.
 

@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import { classify, cleanRow, companyEvidence, generatePrompts, outsideHeadcount, postCheck, titleEvidence } from "./pipeline.ts";
+import { classify, cleanRow, companyEvidence, generatePrompts, outsideHeadcount, postCheck, ProviderRateLimit, titleEvidence } from "./pipeline.ts";
 import type { LeadRow } from "./pipeline.ts";
 
 type Stage = "preparing" | "company" | "title" | "finalizing";
-type Campaign = { id: string; status: Stage; company_prompt: string; title_prompt: string; icp_text: string };
+type Campaign = { id: string; status: Stage; company_prompt: string; title_prompt: string; icp_text: string; retry_at: Date | null };
 type Source = { line: number; email: string; original: LeadRow };
 type Verdict = "fit" | "no_fit";
 
@@ -105,27 +105,36 @@ export async function processNext(pool: Pool, previous: string | null, campaignI
   try {
     await db.query("BEGIN");
     const { rows } = await db.query<Campaign>(
-      `select id,status,company_prompt,title_prompt,
+      `select id,status,company_prompt,title_prompt,retry_at,
          case when status='preparing' then icp_text else '' end as icp_text from campaigns
        where status in ('preparing','company','title','finalizing') and ($2::uuid is null or id=$2)
+       and ($2::uuid is not null or retry_at is null or retry_at <= now())
        order by (id > $1::uuid) desc, id limit 1 for update skip locked`,
       [previous,campaignId],
     );
     const job = rows[0];
-    if (job) {
+    let retryAt = job?.retry_at;
+    if (job && (!retryAt || retryAt.getTime() <= Date.now())) {
+      if (retryAt) await db.query("update campaigns set retry_at=null where id=$1", [job.id]);
+      retryAt = null;
       await db.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [job.id]);
       await db.query("SAVEPOINT batch");
       try {
         await advance(db, job);
       } catch (err) {
         await db.query("ROLLBACK TO SAVEPOINT batch");
-        const message = err instanceof Error ? err.message : "Processing failed";
-        await db.query("update campaigns set status='failed', resume_stage=$2, error=$3 where id=$1",
-          [job.id, job.status, message.slice(0, 300)]);
+        if (err instanceof ProviderRateLimit) {
+          retryAt = err.retryAt;
+          await db.query("update campaigns set retry_at=$2 where id=$1", [job.id, retryAt]);
+        } else {
+          const message = err instanceof Error ? err.message : "Processing failed";
+          await db.query("update campaigns set status='failed', resume_stage=$2, error=$3 where id=$1",
+            [job.id, job.status, message.slice(0, 300)]);
+        }
       }
     }
     await db.query("COMMIT");
-    return job?.id ?? null;
+    return job ? {id: job.id, delaySeconds: retryAt ? Math.max(1, Math.ceil((retryAt.getTime()-Date.now())/1000)) : 0} : null;
   } catch (err) {
     await db.query("ROLLBACK").catch(() => {});
     throw err;
@@ -149,8 +158,11 @@ export function runWorker(pool: Pool) {
     try {
       const processed = await processNext(pool, previous);
       if (processed) {
-        previous = processed;
+        previous = processed.id;
         delay = 0;
+      } else {
+        const {rows} = await pool.query("select min(retry_at) as due from campaigns where status in ('preparing','company','title','finalizing')");
+        if (rows[0].due) delay = Math.min(delay, Math.max(1000, rows[0].due.getTime() - Date.now()));
       }
     } catch (err) {
       console.error("Campaign worker:", err instanceof Error ? err.message : "Database unavailable");

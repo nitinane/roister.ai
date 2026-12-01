@@ -3,5 +3,6 @@ import {pool} from '../database.ts'
 import {processNext} from '../worker.ts'
 
 export const POST = handleCallback<{id:string}>(async ({id}) => {
-  if (await processNext(pool, null, id)) await send('qualification', {id})
+  const next = await processNext(pool, null, id)
+  if (next) await send('qualification', {id}, {delaySeconds:Math.min(next.delaySeconds,3600)})
 })
