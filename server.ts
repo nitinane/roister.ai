@@ -177,4 +177,11 @@ app.use((err: Error & {status?:number}, _req: Request,res: Response,next: NextFu
   res.status(status).json({error:status>=500?'Could not complete the request. Check the server connection and retry.':err.message})
 })
 const worker = runWorker(pool)
-app.listen(Number(process.env.PORT || 3000),process.env.HOST || '0.0.0.0',()=>console.log('Lead Desk listening on port',process.env.PORT || 3000))
+const host = process.env.HOST || '0.0.0.0'
+const server = app.listen(Number(process.env.PORT || 3000), host, () => {
+  const address = server.address()
+  if (address && typeof address === 'object') {
+    const browserHost = ['0.0.0.0', '::'].includes(host) ? 'localhost' : host.includes(':') ? `[${host}]` : host
+    console.log(`Lead Desk is running at http://${browserHost}:${address.port}/`)
+  }
+})
