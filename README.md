@@ -8,7 +8,7 @@ Qualify a contact list against a client's ideal customer profile (ICP). Upload a
 
 ## Run locally
 
-Use Node.js 24, a UTF-8 PostgreSQL database on Neon and a chat-completions model that supports JSON object responses. The database role needs permission to create tables and indexes.
+Use Node.js 24, a UTF-8 PostgreSQL database on Neon and a chat-completions model that supports strict JSON Schema responses. The database role needs permission to create tables and indexes.
 
 ```sh
 git clone https://github.com/nitinane/roister.ai.git
@@ -58,7 +58,9 @@ flowchart LR
     API -->|"Progress and qualified CSV"| UI
 ```
 
-The browser and API share one origin. An HTTP-only cookie identifies the workspace. To reopen its campaigns, use the same browser profile. The worker runs inside the Node service and continues when the browser closes.
+The browser and API share one origin. An HTTP-only cookie identifies the workspace. To reopen its campaigns, use the same browser profile. Locally the Node process runs the worker. On Vercel a private queue consumer runs one database batch per invocation and schedules the next, so closing the browser does not interrupt scoring.
+
+Prompt generation extracts quotations from the uploaded ICP for each targeting dimension and checks them against its text. It builds the two editable instructions from those fields. Scoring requires one verdict per input ID. Both stages use the same approved prompt throughout a campaign.
 
 | Source | What to follow |
 | --- | --- |
@@ -96,10 +98,8 @@ Local verification covered the supplied CSV and a 30,000-row synthetic upload wi
 
 ## Deployment and submission
 
-Run the app as a long-lived Node 24 web service with HTTPS and a Neon database. Set the four database and model variables above as host secrets, set `NODE_ENV=production`, and use the port supplied by the host.
+Connect the GitHub repository to Vercel as a Vite project, select Node 24 and configure the four database and model variables above for Production. The deployment configuration serves the frontend from `dist`, routes campaign requests to Express and registers the qualification queue consumer. The browser splits uploads larger than 3 MiB into 2 MiB parts. API instances stage these in Neon and assemble them for import. Consumed parts are removed; a later upload clears abandoned parts older than an hour.
 
-| Build command | Start command |
-| --- | --- |
-| `npm ci --include=dev && npm run build` | `npm start` |
+On a conventional Node host, build with `npm ci --include=dev && npm run build` and run `npm start` as a persistent service.
 
 The submission requires the public repository and a working app URL that stays available throughout evaluation. Before submitting, open the hosted app in a fresh browser workspace and run the supplied files through prompt review, scoring and CSV export.

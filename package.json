@@ -12,6 +12,7 @@
     "test": "node --test pipeline.test.ts"
   },
   "dependencies": {
+    "@vercel/queue": "^0.11.1",
     "csv-parse": "^7.0.3",
     "express": "^5.1.0",
     "multer": "^2.0.2",

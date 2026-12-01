@@ -1,0 +1,13 @@
+{
+  "framework": "vite",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/index.ts": {"includeFiles": "schema.sql", "maxDuration": 300},
+    "api/qualification.ts": {
+      "includeFiles": "schema.sql",
+      "maxDuration": 300,
+      "experimentalTriggers": [{"type":"queue/v2beta","topic":"qualification"}]
+    }
+  },
+  "rewrites": [{"source":"/api/campaigns/:path*","destination":"/api/index"}]
+}

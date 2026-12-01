@@ -75,17 +75,31 @@ test("model decisions must form a complete mapping, independent of reply order",
       if (val === undefined) delete process.env[key]; else process.env[key] = val;
     }
   });
-  let response: unknown = {results:[{id:1,verdict:"no_fit"},{id:0,verdict:"fit"}]};
+  let response: unknown = {"1":"no_fit","0":"fit"};
   t.mock.method(globalThis,"fetch", async (url: string, init: RequestInit) => {
     assert.equal(url, "https://api.groq.com/openai/v1/chat/completions");
     const body = JSON.parse(String(init.body));
     assert.equal(body.model, "openai/gpt-oss-20b");
-    assert.deepEqual(body.response_format, {type: "json_object"});
+    if (JSON.parse(body.messages[1].content).profile) {
+      assert.equal(body.response_format.type, "json_schema");
+      assert.equal(body.response_format.json_schema.strict, true);
+    } else assert.deepEqual(body.response_format.json_schema.schema.required, ["0","1"]);
     return Response.json({choices:[{message:{content:JSON.stringify(response)}}]});
   });
   assert.deepEqual(await classify("Target directors", [{Title:"Director"},{Title:"Intern"}]), ["fit","no_fit"]);
-  response = {results:[{id:0,verdict:"fit"},{id:0,verdict:"no_fit"}]};
-  await assert.rejects(() => classify("rule", [{},{}]), /duplicate/);
-  response = {company:" Firms ", title:" Directors "};
-  assert.deepEqual(await generatePrompts("sample profile"), {company:"Firms", title:"Directors"});
+  response = {"0":"fit"};
+  await assert.rejects(() => classify("rule", [{},{}]), /Incomplete/);
+  const profile = "Seller: Acme. Segment: Labs. Employees: 51-200. Location: Europe. Primary: Director. Negative signal: New platform.";
+  const fields = {segment:["Labs"], business:[], headcount:["51-200"], geography:["Europe"], primary:["Director"], secondary:[],
+    requirements:[], disqualifiers:[], positive:[], negative:["New platform"]};
+  response = fields;
+  const prompts = await generatePrompts(profile);
+  assert.match(prompts.company,/Required employee count: 51-200/);
+  assert.match(prompts.company,/Unfavorable signals: New platform/);
+  assert.doesNotMatch(prompts.company,/Acme|Reject when/);
+  assert.match(prompts.title,/Primary buyers: Director/);
+  response = {...fields, segment:["Software"]};
+  await assert.rejects(()=>generatePrompts(profile),/verify the extracted segment/);
+  response = {company:"Acme",title:"Labs"};
+  await assert.rejects(()=>generatePrompts(profile),/verify the extracted/);
 });

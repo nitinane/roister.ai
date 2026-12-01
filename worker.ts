@@ -98,16 +98,16 @@ async function advance(db: PoolClient, job: Campaign) {
 
 // Each transaction covers one bounded batch. A dropped connection releases its
 // lock and rolls back both the decisions and their cache entries.
-async function processNext(pool: Pool, previous: string | null) {
+export async function processNext(pool: Pool, previous: string | null, campaignId: string | null = null) {
   const db = await pool.connect();
   try {
     await db.query("BEGIN");
     const { rows } = await db.query<Campaign>(
       `select id,status,company_prompt,title_prompt,
          case when status='preparing' then icp_text else '' end as icp_text from campaigns
-       where status in ('preparing','company','title','finalizing')
+       where status in ('preparing','company','title','finalizing') and ($2::uuid is null or id=$2)
        order by (id > $1::uuid) desc, id limit 1 for update skip locked`,
-      [previous],
+      [previous,campaignId],
     );
     const job = rows[0];
     if (job) {

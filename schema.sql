@@ -17,6 +17,17 @@ create table if not exists campaigns (
 
 create index if not exists campaigns_by_owner on campaigns(owner, created_at desc);
 
+create table if not exists upload_parts (
+  owner text not null,
+  upload_id uuid not null,
+  kind text not null check (kind in ('csv','pdf')),
+  part int not null,
+  bytes bytea not null,
+  created_at timestamptz not null default now(),
+  primary key(owner,upload_id,kind,part)
+);
+create index if not exists upload_parts_expiry on upload_parts(created_at);
+
 create table if not exists leads (
   campaign_id uuid not null references campaigns(id) on delete cascade,
   line integer not null,

@@ -9,11 +9,19 @@ import { PDFParse } from 'pdf-parse'
 import pg from 'pg'
 import { readCsv, preprocess } from './pipeline.ts'
 import { runWorker } from './worker.ts'
+import { pool } from './database.ts'
+import { send } from '@vercel/queue'
+import { addChunkRoutes, readChunkedFiles, type ImportFile } from './uploads.ts'
 
 const app = express()
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 12 })
-if (!process.env.DATABASE_URL) throw new Error('Set DATABASE_URL in .env before starting.')
-await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+const worker = process.env.VERCEL ? null : runWorker(pool)
+async function wake(id: string) {
+  if (worker) return worker.wake()
+  try { await send('qualification', {id}) }
+  catch {
+    await pool.query("UPDATE campaigns SET resume_stage=status,status='failed',error='Queue unavailable. Retry processing.' WHERE id=$1 AND status IN ('preparing','company','title','finalizing')",[id])
+  }
+}
 const upload = multer({ dest: tmpdir(), limits: { files: 2, fields: 1, parts: 4, fieldSize: 512, fileSize: 160 * 1024 ** 2 } })
 const bad = (message: string, status = 400) => Object.assign(new Error(message), { status })
 app.disable('x-powered-by')
@@ -27,6 +35,7 @@ app.use('/api', (req, res, next) => {
   next()
 })
 app.use(express.json({ limit: '120kb' }))
+addChunkRoutes(app,pool)
 app.get('/api/campaigns', async (_req, res) => {
   const result = await pool.query(`SELECT c.id,c.name,c.created_at,c.status,count(l.line)::int total
     FROM campaigns c LEFT JOIN leads l ON l.campaign_id=c.id WHERE c.owner=$1
@@ -35,7 +44,7 @@ app.get('/api/campaigns', async (_req, res) => {
 })
 
 app.post('/api/campaigns', upload.fields([{name:'csv',maxCount:1},{name:'pdf',maxCount:1}]), async (req, res) => {
-  const files = req.files as Record<string,Express.Multer.File[]> || {}
+  const files = req.is('application/json') ? await readChunkedFiles(req,res,pool) : req.files as Record<string,ImportFile[]> || {}
   const csv = files.csv?.[0], pdf = files.pdf?.[0]
   try {
     const name = String(req.body.name || '').trim()
@@ -76,7 +85,7 @@ app.post('/api/campaigns', upload.fields([{name:'csv',maxCount:1},{name:'pdf',ma
       await flush()
       await client.query('UPDATE campaigns SET headers=$1 WHERE id=$2',[headers,campaign.id])
       await client.query('COMMIT')
-      worker.wake()
+      await wake(campaign.id)
       res.status(201).json(campaign)
     } catch (err) {
       await client.query('ROLLBACK')
@@ -124,7 +133,7 @@ app.post('/api/campaigns/:id/start', async (req,res) => {
     result = await pool.query("UPDATE campaigns SET status='company',company_prompt=$2,title_prompt=$3 WHERE id=$1 AND status='review'",[c.id,company.trim(),title.trim()])
   }
   if (!result.rowCount) throw bad('Campaign stage changed. Refresh to see its progress.',409)
-  worker.wake()
+  await wake(c.id)
   res.json({id:c.id})
 })
 app.post('/api/campaigns/:id/pause', async (_req,res) => {
@@ -176,8 +185,9 @@ app.use((err: Error & {status?:number}, _req: Request,res: Response,next: NextFu
   if (status>=500) console.error('Request failed:',err.name)
   res.status(status).json({error:status>=500?'Could not complete the request. Check the server connection and retry.':err.message})
 })
-const worker = runWorker(pool)
+export default app
 const host = process.env.HOST || '0.0.0.0'
+if (!process.env.VERCEL) {
 const server = app.listen(Number(process.env.PORT || 3000), host, () => {
   const address = server.address()
   if (address && typeof address === 'object') {
@@ -185,3 +195,4 @@ const server = app.listen(Number(process.env.PORT || 3000), host, () => {
     console.log(`Lead Desk is running at http://${browserHost}:${address.port}/`)
   }
 })
+}

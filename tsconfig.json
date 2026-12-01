@@ -4,5 +4,5 @@
     "allowImportingTsExtensions": true, "strict": true, "skipLibCheck": true,
     "esModuleInterop": true, "jsx": "react-jsx", "noEmit": true
   },
-  "include": ["*.ts", "*.tsx"]
+  "include": ["*.ts", "*.tsx", "api/*.ts"]
 }

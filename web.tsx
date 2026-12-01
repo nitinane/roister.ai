@@ -283,7 +283,24 @@ function Create() {
     setBusy(true);
     setError("");
     try {
-      const c = await request<{ id: string }>(base, { method: "POST", body });
+      const csv=body.get("csv") as File, pdf=body.get("pdf") as File;
+      if(csv.size>160*1024**2 || pdf.size>8*1024**2) throw new Error("Use a CSV up to 160 MB and a PDF up to 8 MB.");
+      let options: RequestInit = {method:"POST",body};
+      if(csv.size+pdf.size>3*1024**2){
+        const uploadId=crypto.randomUUID(), chunkSize=2*1024**2;
+        for(const [kind,file] of [["csv",csv],["pdf",pdf]] as const){
+          for(let offset=0;offset<file.size;offset+=chunkSize){
+            await request(base+"/uploads/"+uploadId+"/"+kind+"/"+offset/chunkSize,{
+              method:"PUT",headers:{"Content-Type":"application/octet-stream"},
+              body:file.slice(offset,offset+chunkSize),
+            });
+          }
+        }
+        options={method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+          uploadId,name:body.get("name"),csv:{name:csv.name,size:csv.size},pdf:{name:pdf.name,size:pdf.size},
+        })};
+      }
+      const c = await request<{ id: string }>(base, options);
       location.hash = campaignLink(c.id);
     } catch (e) {
       setError((e as Error).message);
