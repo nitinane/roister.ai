@@ -1,5 +1,6 @@
 {
   "framework": "vite",
+  "installCommand": "npm ci --include=dev --fetch-retries=4 --no-audit --no-fund",
   "outputDirectory": "dist",
   "functions": {
     "api/index.ts": {"includeFiles": "schema.sql", "maxDuration": 300},

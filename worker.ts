@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import { classify, cleanRow, companyEvidence, generatePrompts, postCheck, titleEvidence } from "./pipeline.ts";
+import { classify, cleanRow, companyEvidence, generatePrompts, outsideHeadcount, postCheck, titleEvidence } from "./pipeline.ts";
 import type { LeadRow } from "./pipeline.ts";
 
 type Stage = "preparing" | "company" | "title" | "finalizing";
@@ -26,8 +26,10 @@ async function score(db: PoolClient, campaign: Campaign, rows: Source[]) {
   const verdicts = new Map(cached.rows.map(r => [r.digest, r.verdict]));
   const missing = [...evidence].filter(([key]) => !verdicts.has(key));
   if (missing.length) {
-    const answers = await classify(prompt, missing.map(([, item]) => item));
-    const fresh = missing.map(([digest], index) => ({ digest, verdict: answers[index] }));
+    const eligible = missing.filter(([,item])=>!company || !outsideHeadcount(prompt,item));
+    const answers = await classify(prompt, eligible.map(([, item]) => item),company);
+    const accepted = new Map(eligible.map(([key],i)=>[key,answers[i]]));
+    const fresh = missing.map(([digest]) => ({digest, verdict: accepted.get(digest) ?? "no_fit"}));
     await db.query(
       `insert into fit_cache (campaign_id,stage,digest,verdict)
        select $1,$2,digest,verdict from jsonb_to_recordset($3) r(digest text, verdict text)`,

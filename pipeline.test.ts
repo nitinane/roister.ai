@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
-import { classify, cleanRow, companyEvidence, generatePrompts, postCheck, preprocess, readCsv, titleEvidence } from "./pipeline.ts";
+import { classify, cleanRow, companyEvidence, generatePrompts, outsideHeadcount, postCheck, preprocess, readCsv, titleEvidence } from "./pipeline.ts";
 
 test("CSV records survive quoted line breaks and malformed neighbors", async () => {
   const source = [
@@ -95,6 +95,11 @@ test("model decisions must form a complete mapping, independent of reply order",
   response = fields;
   const prompts = await generatePrompts(profile);
   assert.match(prompts.company,/Required employee count: 51-200/);
+  for (const count of [28,43,50,201,662]) assert.ok(outsideHeadcount(prompts.company,{"Company Size":String(count),"Company Employee Count":"51-200"}));
+  for (const count of [51,124,200]) assert.equal(outsideHeadcount(prompts.company,{"Company Size":String(count)}),false);
+  assert.equal(outsideHeadcount("Prefer large firms",{"Company Size":"3"}),false);
+  response = {"0":"market research", "1":"market research"};
+  assert.deepEqual(await classify(prompts.company,[{industry:"market research"},{industry:"printing services"}],true),["fit","no_fit"]);
   assert.match(prompts.company,/Unfavorable signals: New platform/);
   assert.doesNotMatch(prompts.company,/Acme|Reject when/);
   assert.match(prompts.title,/Primary buyers: Director/);
