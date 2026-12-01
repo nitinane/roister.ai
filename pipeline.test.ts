@@ -83,6 +83,7 @@ test("model decisions must form a complete mapping, independent of reply order",
     if (JSON.parse(body.messages[1].content).profile) {
       assert.equal(body.response_format.type, "json_schema");
       assert.equal(body.response_format.json_schema.strict, true);
+      assert.ok(!JSON.parse(body.messages[1].content).profile.includes("Seller pitch for regression test"));
     } else assert.deepEqual(body.response_format.json_schema.schema.required, ["0","1"]);
     return Response.json({choices:[{message:{content:JSON.stringify(response)}}]});
   });
@@ -103,6 +104,11 @@ test("model decisions must form a complete mapping, independent of reply order",
   assert.match(prompts.company,/Unfavorable signals: New platform/);
   assert.doesNotMatch(prompts.company,/Acme|Reject when/);
   assert.match(prompts.title,/Primary buyers: Director/);
+  const labeled = "COMPANY DESCRIPTION\nSeller pitch for regression test\nBEST-FIT SEGMENTS\nLabs, Retail\nDESCRIPTION\nLaboratories\nICP Summary\nSegment: Labs\n"+profile;
+  response = fields;
+  await generatePrompts(labeled);
+  response = {...fields,business:["Seller pitch for regression test"]};
+  await assert.rejects(()=>generatePrompts(labeled), /verify the extracted business/);
   response = {...fields, segment:["Software"]};
   await assert.rejects(()=>generatePrompts(profile),/verify the extracted segment/);
   response = {company:"Acme",title:"Labs"};

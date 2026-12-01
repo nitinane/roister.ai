@@ -199,7 +199,14 @@ const criteria = {
 } as const;
 
 export async function generatePrompts(icp: string): Promise<{company: string; title: string}> {
-  const profile = icp.replace(/\s+/g," ").trim();
+  // The labeled profile starts with the seller's pitch and market menu. In
+  // segment-specific campaigns, extract only from the prospect sections.
+  const menu = /^BEST-FIT SEGMENTS[ \t]*\r?$/im.exec(icp);
+  const segmentProfile = menu && /^Segment:\s*\S.+$/im.test(icp)
+    ? icp.slice(menu.index).match(/^DESCRIPTION[ \t]*\r?\n[\s\S]+/im)?.[0]
+    : undefined;
+  const source = (segmentProfile ?? icp).trim();
+  const profile = source.replace(/\s+/g," ");
   if (!profile) throw new Error("The ICP PDF has no readable text.");
   const fields = Object.keys(criteria) as (keyof typeof criteria)[];
   const schema = {
@@ -210,7 +217,7 @@ export async function generatePrompts(icp: string): Promise<{company: string; ti
   };
   const extracted = await chat(
     "Extract prospect selection criteria as JSON. For each field copy exact, contiguous quotations from the profile. Split a list into separate quotations or copy its full value. Use an empty array for absent criteria. Keep the active campaign segment separate from the seller's list of potential markets. Never add title equivalents, guessed criteria, section headings, or seller facts.",
-    {profile}, schema,
+    {profile:source}, schema,
   ) as Record<string, unknown> | null;
   function quotes(key: keyof typeof criteria): string {
     const values = extracted?.[key];
