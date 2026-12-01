@@ -51,21 +51,6 @@ const statusNames: Record<string, string> = {
   fit: "Fit",
   no_fit: "No fit",
 };
-const stageNames = [
-  "Import & clean",
-  "Review prompts",
-  "Company fit",
-  "Title fit",
-  "Final checks",
-];
-const stageIndex = [
-  "preparing",
-  "review",
-  "company",
-  "title",
-  "finalizing",
-  "complete",
-];
 const format = (value: number) => Number(value || 0).toLocaleString();
 const date = (value: string) =>
   new Date(value).toLocaleDateString(undefined, {
@@ -126,136 +111,126 @@ const pollList = (items: Campaign[]) =>
 const pollCampaign = (c: Detail) => isProcessing(c.status);
 const neverPoll = () => false;
 
+const tabs = ["Overview", "Prompts", "Files", "Leads"] as const;
+type Tab = (typeof tabs)[number];
+const campaignLink = (id: string, tab?: Tab) =>
+  "#campaign/" + encodeURIComponent(id) + (tab ? "/" + tab.toLowerCase() : "");
+
+const paths = {
+  layers: "M3 8l9-5 9 5-9 5-9-5zm0 4 9 5 9-5M3 16l9 5 9-5",
+  settings:
+    "M9 3h6l.6 2.5 2 .9 2.3-.8 2 3.4-1.9 1.7v2.6l1.9 1.7-2 3.4-2.3-.8-2 .9L15 21H9l-.6-2.5-2-.9-2.3.8-2-3.4L4 13.3v-2.6L2.1 9l2-3.4 2.3.8 2-.9L9 3zm6 9a3 3 0 1 0-6 0 3 3 0 1 0 6 0",
+  upload: "M12 15V3m-5 5 5-5 5 5M3 14v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5",
+  download: "M12 3v13m-5-5 5 5 5-5M3 17v4h18v-4",
+  copy: "M8 7h11v14H8zM5 17H3V3h12v2",
+  back: "M20 12H4m7-7-7 7 7 7",
+  check: "M4 12l5 5L20 6",
+};
+function Icon({ name }: { name: keyof typeof paths }) {
+  return (
+    <svg
+      aria-hidden="true"
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={paths[name]} />
+    </svg>
+  );
+}
 function Badge({ status }: { status?: string | null }) {
   if (!status) return <span className="muted">—</span>;
+  const active = isProcessing(status);
   return (
-    <span className={"badge " + status}>
-      {statusNames[status] || status.replaceAll("_", " ")}
+    <span className={"badge " + (active ? "processing" : status)}>
+      {active
+        ? "Processing"
+        : statusNames[status] || status.replaceAll("_", " ")}
     </span>
   );
 }
 function Problem({ message, retry }: { message: string; retry?: () => void }) {
   return (
     <div className="problem" role="alert">
-      {message}{" "}
-      {retry && (
-        <button className="text-btn" onClick={retry}>
-          Try again
-        </button>
-      )}
-    </div>
-  );
-}
-function Header({
-  title,
-  subtitle,
-  action,
-}: {
-  title: string;
-  subtitle?: string;
-  action?: React.ReactNode;
-}) {
-  return (
-    <header className="page-header">
-      <div>
-        <h1>{title}</h1>
-        {subtitle && <p>{subtitle}</p>}
-      </div>
-      {action}
-    </header>
-  );
-}
-function Stats({ entries }: { entries: [string, number][] }) {
-  return (
-    <div className="stats">
-      {entries.map(([label, n]) => (
-        <div key={label}>
-          <span>{label}</span>
-          <strong>{format(n)}</strong>
-        </div>
-      ))}
+      {message} {retry && <button onClick={retry}>Try again</button>}
     </div>
   );
 }
 function Dashboard() {
   const { data, error, reload } = useResource<Campaign[]>(base, pollList);
+  const [menu, setMenu] = useState("");
   return (
     <>
-      <Header
-        title="Campaigns"
-        subtitle="Manage your lead lists and qualification runs."
-        action={
-          <a href="#new" className="primary">
-            + Create campaign
-          </a>
-        }
-      />
+      <header>
+        <h1>Campaigns</h1>
+        <a className="primary" href="#new">
+          ＋ Create Campaign
+        </a>
+      </header>
       {error && <Problem message={error} retry={reload} />}
-      {data ? (
-        <>
-          <Stats
-            entries={[
-              ["Campaigns", data.length],
-              [
-                "In progress",
-                data.filter((c) => isProcessing(c.status)).length,
-              ],
-              ["Completed", data.filter((c) => c.status === "complete").length],
-            ]}
-          />
-          <section className="panel">
-            <h2>
-              Campaign directory <span className="count">{data.length}</span>
-            </h2>
-            {data.length ? (
-              <div className="scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Campaign name</th>
-                      <th>Imported leads</th>
-                      <th>Status</th>
-                      <th>Created</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.map((c) => (
-                      <tr key={c.id}>
-                        <td>
-                          <a
-                            className="campaign-link"
-                            href={"#campaign/" + encodeURIComponent(c.id)}
-                          >
-                            {c.name}
+      {!data && !error && <p role="status">Loading campaigns…</p>}
+      {data && (
+        <div className="table-frame">
+          <table>
+            <thead>
+              <tr>
+                <th>Campaign Name</th>
+                <th>Leads</th>
+                <th>Status</th>
+                <th>Created</th>
+                <th aria-label="Actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {data.map((c) => (
+                <tr key={c.id}>
+                  <td>
+                    <a className="campaign-name" href={campaignLink(c.id)}>
+                      {c.name}
+                    </a>
+                  </td>
+                  <td>{format(c.total)}</td>
+                  <td>
+                    <Badge status={c.status} />
+                  </td>
+                  <td>{date(c.created_at)}</td>
+                  <td>
+                    <button
+                      className="icon"
+                      aria-label={"Actions for " + c.name}
+                      aria-expanded={menu === c.id}
+                      onClick={() => setMenu(menu === c.id ? "" : c.id)}
+                    >
+                      •••
+                    </button>
+                    {menu === c.id && (
+                      <div className="row-actions">
+                        {tabs.map((t) => (
+                          <a key={t} href={campaignLink(c.id, t)}>
+                            {t}
                           </a>
-                        </td>
-                        <td>{format(c.total)}</td>
-                        <td>
-                          <Badge status={c.status} />
-                        </td>
-                        <td>{date(c.created_at)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="empty">
-                <i className="file-icon" aria-hidden="true" />
-                <h3>Create your first campaign</h3>
-                <p>
-                  Bring a leads CSV and an ideal customer profile to start
-                  qualifying contacts.
-                </p>
-                <a href="#new" className="secondary">
-                  Create campaign
-                </a>
-              </div>
-            )}
-          </section>
-        </>
-      ) : (
-        !error && <p role="status">Loading campaigns…</p>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {!data.length && (
+                <tr>
+                  <td colSpan={5} className="empty">
+                    No campaigns yet. <a href="#new">Create a campaign</a> to
+                    upload your first list.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       )}
     </>
   );
@@ -271,22 +246,27 @@ function Upload({
   accept: string;
   hint: string;
 }) {
-  const [file, setFile] = useState("");
   const id = useId();
+  const [file, setFile] = useState("");
   return (
     <div>
       <label htmlFor={id}>{label}</label>
-      <div className="upload">
-        <i className="file-icon" aria-hidden="true" />
-        <strong>
-          {file || "Choose a " + accept.slice(1).toUpperCase() + " file"}
-        </strong>
-        <span>{hint}</span>
+      <div className="dropzone">
+        <Icon name="upload" />
+        <span>
+          {file || (
+            <>
+              Drag and drop your {name === "csv" ? "CSV" : "ICP"} here, or{" "}
+              <u>choose file</u>
+            </>
+          )}
+        </span>
+        <small>{hint}</small>
         <input
           id={id}
           type="file"
-          name={name}
           accept={accept}
+          name={name}
           required
           onChange={(e) => setFile(e.target.files?.[0]?.name || "")}
         />
@@ -303,54 +283,50 @@ function Create() {
     setBusy(true);
     setError("");
     try {
-      const { id } = await request<{ id: string }>(base, {
-        method: "POST",
-        body,
-      });
-      location.hash = "campaign/" + encodeURIComponent(id);
-    } catch (err) {
-      setError((err as Error).message);
+      const c = await request<{ id: string }>(base, { method: "POST", body });
+      location.hash = campaignLink(c.id);
+    } catch (e) {
+      setError((e as Error).message);
       setBusy(false);
     }
   }
   return (
     <>
-      <Header
-        title="Create campaign"
-        subtitle="Upload a lead list and the profile you want to qualify it against."
-      />
-      <form className="panel form-panel" onSubmit={submit}>
+      <header>
+        <h1>Create Campaign</h1>
+      </header>
+      <form onSubmit={submit}>
         <fieldset disabled={busy}>
           <div>
-            <label htmlFor="campaign-name">Campaign name</label>
+            <label htmlFor="name">Campaign Name</label>
             <input
-              id="campaign-name"
+              id="name"
               name="name"
-              placeholder="e.g. Honeybadger · Technology"
+              placeholder="e.g. Honeybadger – Tech Companies"
               required
               maxLength={120}
               pattern=".*\S.*"
             />
           </div>
           <Upload
-            label="Leads CSV"
+            label="Upload Leads CSV"
             name="csv"
             accept=".csv"
-            hint="Up to 100,000 records · 160 MB maximum"
+            hint="CSV (up to 100,000 rows · 160 MB)"
           />
           <Upload
-            label="Ideal customer profile"
+            label="Upload ICP (PDF)"
             name="pdf"
             accept=".pdf"
-            hint="PDF with selectable text · 8 MB maximum"
+            hint="PDF (ICP / Targeting Definition · 8 MB)"
           />
           {error && <Problem message={error} />}
           <div className="actions">
-            <a className="secondary" href="#campaigns">
+            <a className="button" href="#campaigns">
               Cancel
             </a>
             <button className="primary">
-              {busy ? "Uploading…" : "Create campaign"}
+              {busy ? "Uploading…" : "Create Campaign"}
             </button>
           </div>
         </fieldset>
@@ -358,78 +334,106 @@ function Create() {
     </>
   );
 }
-function Progress({ c }: { c: Detail }) {
-  const current = stageIndex.indexOf(c.resume_stage || c.status);
-  const n = c.counts;
-  const batches: Record<string, [number, number]> = {
-    company: [n.company_fit + n.company_no_fit, n.clean],
-    title: [n.title_fit + n.title_no_fit, n.company_fit],
-    finalizing: [n.qualified + n.personal + n.mismatch, n.title_fit],
-  };
-  const batch = batches[c.status];
+function Metric({
+  label,
+  value,
+  highlight = false,
+}: {
+  label: string;
+  value: number;
+  highlight?: boolean;
+}) {
   return (
-    <section className="panel">
-      <h2>Qualification progress</h2>
-      <ol className="steps">
-        {stageNames.map((stage, i) => (
-          <li
-            key={stage}
-            className={i < current ? "done" : i === current ? "active" : ""}
-          >
-            <span aria-hidden="true">{i < current ? "✓" : i + 1}</span>
-            {stage}
-          </li>
-        ))}
-      </ol>
-      {batch && (
-        <div className="stage-meter">
-          <label htmlFor="stage-progress">
-            {statusNames[c.status]} · {format(batch[0])} of {format(batch[1])}{" "}
-            leads checked
-          </label>
-          <progress
-            id="stage-progress"
-            value={batch[0]}
-            max={Math.max(1, batch[1])}
-          />
-        </div>
-      )}
-    </section>
+    <div className={"metric" + (highlight ? " highlight" : "")}>
+      <small>{label}</small>
+      <strong>{format(value)}</strong>
+    </div>
   );
 }
-const breakdown = [
-  ["total", "Imported rows"],
-  ["parse_error", "Import errors"],
-  ["blank", "Blank emails"],
-  ["malformed", "Malformed emails"],
-  ["duplicate", "Duplicate emails"],
-  ["clean", "After preprocessing"],
-  ["company_fit", "Company fit"],
-  ["company_no_fit", "Company no fit"],
-  ["title_fit", "Title fit"],
-  ["title_no_fit", "Title no fit"],
-  ["personal", "Personal email"],
-  ["mismatch", "Domain mismatch"],
-  ["qualified", "Final qualified leads"],
-];
-function Overview({ c }: { c: Detail }) {
+function Progress({ c }: { c: Detail }) {
+  const n = c.counts;
+  // Import and cleaning commit before the campaign becomes visible.
+  const stage = c.status === "title" ? 3 : c.status === "finalizing" ? 4 : 2;
+  const company = n.company_fit + n.company_no_fit,
+    title = n.title_fit + n.title_no_fit;
+  const fraction =
+    c.status === "company"
+      ? company / Math.max(1, n.clean)
+      : c.status === "title"
+        ? title / Math.max(1, n.company_fit)
+        : c.status === "finalizing"
+          ? (n.qualified + n.personal + n.mismatch) / Math.max(1, n.title_fit)
+          : 0;
+  const percent = Math.floor((stage + fraction) * 20);
   return (
     <>
-      <Progress c={c} />
-      <Stats
-        entries={[
-          ["Imported leads", c.counts.total],
-          ["After cleaning", c.counts.clean],
-          ["Qualified leads", c.counts.qualified],
-        ]}
-      />
-      <section className="panel">
-        <h2>Processing breakdown</h2>
-        <dl className="breakdown">
-          {breakdown.map(([key, label]) => (
-            <div key={key}>
+      <ol className="steps">
+        {["Import", "Clean", "Company Fit", "Title Fit", "Finalize"].map(
+          (s, i) => (
+            <li
+              key={s}
+              aria-current={stage === i ? "step" : undefined}
+              className={i < stage ? "done" : i === stage ? "current" : ""}
+            >
+              <i>{i < stage && <Icon name="check" />}</i>
+              {s}
+            </li>
+          ),
+        )}
+      </ol>
+      <section className="card meter">
+        <div>
+          <b>
+            {c.status === "preparing"
+              ? "Preparing prompts…"
+              : "Processing leads…"}
+          </b>
+          <b>{percent}%</b>
+        </div>
+        <progress
+          aria-label="Qualification progress"
+          value={percent}
+          max={100}
+        />
+      </section>
+      <div className="progress-metrics">
+        <Metric label="Leads Imported" value={n.total} />
+        <Metric label="After Cleaning" value={n.clean} />
+        <Metric label="Companies Scored" value={n.companies_scored} />
+        <Metric label="Titles Scored" value={n.titles_scored} />
+      </div>
+    </>
+  );
+}
+function Overview({ c }: { c: Detail }) {
+  const n = c.counts;
+  return (
+    <>
+      <div className="metrics four">
+        <Metric label="Total Imported" value={n.total} />
+        <Metric label="After Cleaning" value={n.clean} />
+        <Metric label="Company Fit" value={n.company_fit} />
+        <Metric label="Title Fit" value={n.title_fit} />
+      </div>
+      <div className="metrics three">
+        <Metric label="Dropped – Personal Email" value={n.personal} />
+        <Metric label="Dropped – Domain Mismatch" value={n.mismatch} />
+        <Metric label="Final Qualified Leads" value={n.qualified} highlight />
+      </div>
+      <section className="card">
+        <h2>Processing Breakdown</h2>
+        <dl>
+          {[
+            ["Blank emails (dropped)", n.blank],
+            ["Malformed emails (dropped)", n.malformed],
+            ["Duplicate emails (dropped)", n.duplicate],
+            ["Company no fit", n.company_no_fit],
+            ["Title no fit", n.title_no_fit],
+            ...(n.parse_error ? [["Import errors", n.parse_error]] : []),
+          ].map(([label, value]) => (
+            <div key={label}>
               <dt>{label}</dt>
-              <dd>{format(c.counts[key])}</dd>
+              <dd>{format(Number(value))}</dd>
             </div>
           ))}
         </dl>
@@ -438,12 +442,12 @@ function Overview({ c }: { c: Detail }) {
   );
 }
 function Prompts({ c, reload }: { c: Detail; reload: () => void }) {
-  const [company, setCompany] = useState(c.company_prompt || "");
-  const [title, setTitle] = useState(c.title_prompt || "");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [company, setCompany] = useState(c.company_prompt),
+    [title, setTitle] = useState(c.title_prompt);
+  const [copied, setCopied] = useState(""),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false);
   const editable = c.status === "review";
-  const resumable = ["failed", "paused"].includes(c.status);
   async function start(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
@@ -454,60 +458,71 @@ function Prompts({ c, reload }: { c: Detail; reload: () => void }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ company_prompt: company, title_prompt: title }),
       });
+      location.hash = campaignLink(c.id);
       reload();
-    } catch (err) {
-      setError((err as Error).message);
+    } catch (e) {
+      setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
+  async function copy(label: string, value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(label);
+      setError("");
+    } catch {
+      setError("Copy failed. Select the prompt text to copy it manually.");
+    }
+  }
   return (
-    <form className="panel form-panel" onSubmit={start}>
-      <h2>Qualification prompts</h2>
-      <p className="form-intro">
-        {editable
-          ? "Review the criteria extracted from the profile. Saved edits apply to this run."
-          : "The criteria used to evaluate this campaign."}
-      </p>
+    <form onSubmit={start}>
       <fieldset disabled={busy}>
-        <div>
-          <label htmlFor="company-prompt">Company-fit prompt</label>
-          <textarea
-            id="company-prompt"
-            value={company}
-            onChange={(e) => setCompany(e.target.value)}
-            readOnly={!editable}
-            required={editable}
-            rows={7}
-            maxLength={30000}
-          />
-        </div>
-        <div>
-          <label htmlFor="title-prompt">Title-fit prompt</label>
-          <textarea
-            id="title-prompt"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            readOnly={!editable}
-            required={editable}
-            rows={7}
-            maxLength={30000}
-          />
-        </div>
+        {[
+          { label: "Company-Fit Prompt", value: company, set: setCompany },
+          { label: "Title-Fit Prompt", value: title, set: setTitle },
+        ].map(({ label, value, set }) => (
+          <section className="card" key={label}>
+            <div className="card-title">
+              <h2>{label}</h2>
+              <button
+                type="button"
+                className="icon"
+                aria-label={"Copy " + label}
+                title={"Copy " + label}
+                onClick={() => copy(label, value)}
+              >
+                <Icon name={copied === label ? "check" : "copy"} />
+              </button>
+            </div>
+            {editable ? (
+              <textarea
+                aria-label={label}
+                value={value}
+                onChange={(e) => set(e.target.value)}
+                required
+                rows={5}
+                maxLength={30000}
+              />
+            ) : (
+              <p className="prompt">{value || "Prompt generation pending."}</p>
+            )}
+          </section>
+        ))}
         {error && <Problem message={error} />}
-        {(editable || resumable) && (
+        {(editable || ["paused", "failed"].includes(c.status)) && (
           <div className="actions">
             <button
               className="primary"
-              disabled={editable && (!company.trim() || !title.trim())}
+              disabled={editable && (!title.trim() || !company.trim())}
             >
               {busy
                 ? "Starting…"
-                : resumable
-                  ? c.status === "paused"
+                : editable
+                  ? "Save & start qualification"
+                  : c.status === "paused"
                     ? "Resume processing"
-                    : "Retry processing"
-                  : "Save & start qualification"}
+                    : "Retry processing"}
             </button>
           </div>
         )}
@@ -515,6 +530,7 @@ function Prompts({ c, reload }: { c: Detail; reload: () => void }) {
     </form>
   );
 }
+type LeadResult = { rows: Lead[]; total: number };
 function LeadPage({
   url,
   page,
@@ -522,237 +538,339 @@ function LeadPage({
 }: {
   url: string;
   page: number;
-  setPage: (n: number) => void;
+  setPage: (p: number) => void;
 }) {
-  const { data, error, reload } = useResource<{ rows: Lead[]; total: number }>(
-    url,
-    neverPoll,
-  );
+  const { data, error, reload } = useResource<LeadResult>(url, neverPoll);
+  const [selected, setSelected] = useState<number[]>([]);
   if (error) return <Problem message={error} retry={reload} />;
-  if (!data) return <p className="inset">Loading leads…</p>;
+  if (!data) return <p>Loading leads…</p>;
+  const pages = Math.max(1, Math.ceil(data.total / 50));
+  const numbers = Array.from(
+    new Set(
+      [1, 2, 3, page - 1, page, page + 1, pages].filter(
+        (x) => x >= 1 && x <= pages,
+      ),
+    ),
+  ).sort((a, b) => a - b);
   return (
     <>
-      <div className="scroll">
-        <table>
+      <div className="table-frame">
+        <table className="results">
           <thead>
             <tr>
+              <th>
+                <input
+                  type="checkbox"
+                  aria-label="Inspect all rows on this page"
+                  disabled={!data.rows.length}
+                  checked={
+                    !!data.rows.length && selected.length === data.rows.length
+                  }
+                  onChange={(e) =>
+                    setSelected(
+                      e.target.checked ? data.rows.map((r) => r.line) : [],
+                    )
+                  }
+                />
+              </th>
               {[
-                "Row",
                 "Email",
-                "First name",
+                "First Name",
                 "Company",
-                "Title",
-                "Company fit",
-                "Title fit",
-                "Outcome",
+                "Company Fit",
+                "Title Fit",
               ].map((h) => (
                 <th key={h}>{h}</th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {data.rows.map((row) => (
-              <tr key={row.line}>
-                <td>{row.line}</td>
-                <td>{row.email || "—"}</td>
-                <td>{row.first_name || "—"}</td>
-                <td>{row.company || "—"}</td>
-                <td>{row.title || "—"}</td>
-                <td>
-                  <Badge status={row.company_fit} />
-                </td>
-                <td>
-                  <Badge status={row.title_fit} />
-                </td>
-                <td>
-                  <Badge status={row.status} />
-                  {row.parse_message && <small> {row.parse_message}</small>}
+            {data.rows.map((r) => (
+              <React.Fragment key={r.line}>
+                <tr>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={"Inspect row " + r.line}
+                      checked={selected.includes(r.line)}
+                      onChange={(e) =>
+                        setSelected(
+                          e.target.checked
+                            ? [...selected, r.line]
+                            : selected.filter((i) => i !== r.line),
+                        )
+                      }
+                    />
+                  </td>
+                  <td>{r.email || "—"}</td>
+                  <td>{r.first_name || "—"}</td>
+                  <td>{r.company || "—"}</td>
+                  <td>
+                    <Badge status={r.company_fit} />
+                  </td>
+                  <td>
+                    <Badge status={r.title_fit} />
+                  </td>
+                </tr>
+                {selected.includes(r.line) && (
+                  <tr className="row-detail">
+                    <td colSpan={6}>
+                      Row {r.line} · {r.title || "No title"} ·{" "}
+                      <Badge status={r.status} /> {r.parse_message}
+                    </td>
+                  </tr>
+                )}
+              </React.Fragment>
+            ))}
+            {!data.rows.length && (
+              <tr>
+                <td colSpan={6} className="empty">
+                  No leads match these filters.
                 </td>
               </tr>
-            ))}
+            )}
           </tbody>
         </table>
       </div>
-      {!data.total && <p className="inset muted">No leads match this view.</p>}
       <div className="pager">
-        <span>
-          {format(data.total)} leads · Page {page} of{" "}
-          {Math.max(1, Math.ceil(data.total / 50))}
-        </span>
         <div>
           <button
-            className="secondary"
+            aria-label="Previous page"
             disabled={page === 1}
             onClick={() => setPage(page - 1)}
           >
-            Previous
+            ‹
           </button>
+          {numbers.map((n, i) => (
+            <React.Fragment key={n}>
+              {i > 0 && n > numbers[i - 1] + 1 && <span>…</span>}
+              <button
+                aria-label={"Page " + n}
+                aria-current={page === n ? "page" : undefined}
+                onClick={() => setPage(n)}
+              >
+                {n}
+              </button>
+            </React.Fragment>
+          ))}
           <button
-            className="secondary"
-            disabled={page * 50 >= data.total}
+            aria-label="Next page"
+            disabled={page === pages}
             onClick={() => setPage(page + 1)}
           >
-            Next
+            ›
           </button>
         </div>
+        <span>
+          {data.total ? (page - 1) * 50 + 1 : 0}–
+          {format(Math.min(page * 50, data.total))} of {format(data.total)}
+        </span>
       </div>
     </>
   );
 }
+function defaultStatus() {
+  return localStorage.getItem("roister.leads.view") === "qualified"
+    ? "qualified"
+    : "";
+}
 function Leads({ c }: { c: Detail }) {
-  const [filters, setFilters] = useState({status: "", company_fit: "", title_fit: ""});
+  const [filters, setFilters] = useState(() => ({
+    company_fit: "",
+    title_fit: "",
+    status: defaultStatus(),
+  }));
   const [page, setPage] = useState(1);
-  const url = detailPath(c.id) + "/leads?" + new URLSearchParams({...filters, page: String(page)});
-  function changeFilter(key: keyof typeof filters, value: string) {
-    setFilters(current => ({...current, [key]: value}));
-    setPage(1);
-  }
+  const url =
+    detailPath(c.id) +
+    "/leads?" +
+    new URLSearchParams({ ...filters, page: String(page) });
   return (
-    <section className="panel">
-      <div className="table-tools">
-        <label>
-          Outcome{" "}
-          <select
-            value={filters.status}
-            onChange={e => changeFilter("status", e.target.value)}
-          >
-            <option value="">All leads</option>
-            {["qualified","blank","malformed","duplicate","parse_error","company_no_fit","title_no_fit","personal","mismatch"].map(value =>
-              <option key={value} value={value}>{statusNames[value]}</option>)}
-          </select>
-        </label>
-        {(["company_fit", "title_fit"] as const).map(key => (
-          <label key={key}>{key === "company_fit" ? "Company fit" : "Title fit"}{" "}
-            <select value={filters[key]} onChange={e => changeFilter(key,e.target.value)}>
-              <option value="">All</option>
-              <option value="fit">Fit</option>
-              <option value="no_fit">No fit</option>
-              <option value="unscored">Unscored</option>
+    <>
+      <div className="filters">
+        {(["company_fit", "title_fit", "status"] as const).map((key, i) => {
+          const name = ["Company Fit", "Title Fit", "Status"][i];
+          const options =
+            key === "status"
+              ? [
+                  "qualified",
+                  "blank",
+                  "malformed",
+                  "duplicate",
+                  "parse_error",
+                  "company_no_fit",
+                  "title_no_fit",
+                  "personal",
+                  "mismatch",
+                ]
+              : ["fit", "no_fit", "unscored"];
+          return (
+            <select
+              key={key}
+              aria-label={name}
+              value={filters[key]}
+              onChange={(e) => {
+                setFilters({ ...filters, [key]: e.target.value });
+                setPage(1);
+              }}
+            >
+              <option value="">{name}: All</option>
+              {options.map((v) => (
+                <option key={v} value={v}>
+                  {name}: {statusNames[v] || "Unscored"}
+                </option>
+              ))}
             </select>
-          </label>
-        ))}
+          );
+        })}
         {c.status === "complete" && (
-          <a className="secondary" href={detailPath(c.id) + "/export"} download>
-            Export qualified CSV
+          <a
+            className="button export"
+            href={detailPath(c.id) + "/export"}
+            download
+            aria-label="Export qualified leads as CSV"
+          >
+            <Icon name="download" /> Export CSV
           </a>
         )}
       </div>
-      <LeadPage
-        key={url + ":" + c.status}
-        url={url}
-        page={page}
-        setPage={setPage}
-      />
-    </section>
+      <LeadPage key={url} url={url} page={page} setPage={setPage} />
+    </>
   );
 }
-function CampaignPage({ id }: { id: string }) {
+function CampaignPage({ id, section }: { id: string; section: string }) {
   const {
     data: c,
     error,
     reload,
   } = useResource<Detail>(detailPath(id), pollCampaign);
-  const [selected, setSelected] = useState("");
-  const [pausing, setPausing] = useState(false);
-  const [pauseError, setPauseError] = useState("");
+  const [actionError, setActionError] = useState(""),
+    [busy, setBusy] = useState(false);
   if (!c)
     return error ? (
       <Problem message={error} retry={reload} />
     ) : (
       <p>Loading campaign…</p>
     );
+  const processing = isProcessing(c.status);
   const tab =
-    selected ||
+    tabs.find((t) => t.toLowerCase() === section) ||
     (["review", "failed"].includes(c.status) ? "Prompts" : "Overview");
   async function pause() {
-    setPausing(true);
-    setPauseError("");
+    setBusy(true);
+    setActionError("");
     try {
       await request(detailPath(id) + "/pause", { method: "POST" });
       reload();
-    } catch (err) {
-      setPauseError((err as Error).message);
+    } catch (e) {
+      setActionError((e as Error).message);
     } finally {
-      setPausing(false);
+      setBusy(false);
     }
   }
   return (
     <>
-      <Header
-        title={c.name}
-        subtitle={"Created " + date(c.created_at)}
-        action={<Badge status={c.status} />}
-      />
-      {pauseError && <Problem message={pauseError} />}
-      {error && <Problem message={error} retry={reload} />}
-      {c.error && <Problem message={c.error} />}
-      <nav aria-label="Campaign sections" className="tabs">
-        {["Overview", "Prompts", "Files", "Leads"].map((t) => (
-          <button
-            aria-current={tab === t ? "page" : undefined}
-            key={t}
-            onClick={() => setSelected(t)}
-          >
-            {t}
-          </button>
-        ))}
-      </nav>
-      {tab === "Overview" && (
-        <>
-          {["company", "title", "finalizing"].includes(c.status) && (
-            <button
-              className="secondary review-button"
-              disabled={pausing}
-              onClick={pause}
-            >
-              {pausing ? "Pausing after current batch…" : "Pause processing"}
-            </button>
-          )}
-          {["paused", "failed"].includes(c.status) && (
-            <button
-              className="primary review-button"
-              onClick={() => setSelected("Prompts")}
-            >
-              {c.status === "paused" ? "Resume campaign" : "Review failed run"}
-            </button>
-          )}
-          {c.status === "review" && (
-            <button
-              className="primary review-button"
-              onClick={() => setSelected("Prompts")}
-            >
-              Review prompts
-            </button>
-          )}
-          <Overview c={c} />
-        </>
-      )}
-      {tab === "Prompts" && (
-        <Prompts
-          key={c.status}
-          c={c}
-          reload={() => {
-            setSelected("Overview");
-            reload();
-          }}
+      <header className="campaign-header">
+        {!processing && (
+          <a href="#campaigns" className="icon" aria-label="Back to campaigns">
+            <Icon name="back" />
+          </a>
+        )}
+        <h1>{c.name}</h1>
+        <Badge status={c.status} />
+      </header>
+      {(actionError || error || c.error) && (
+        <Problem
+          message={actionError || error || c.error || ""}
+          retry={reload}
         />
       )}
-      {tab === "Leads" && <Leads c={c} />}
-      {tab === "Files" && (
-        <section className="panel">
-          <h2>Source files</h2>
-          <dl className="breakdown">
-            <div>
-              <dt>Leads CSV</dt>
-              <dd>{c.csv_name}</dd>
-            </div>
-            <div>
-              <dt>Ideal customer profile</dt>
-              <dd>{c.pdf_name}</dd>
-            </div>
-          </dl>
-        </section>
+      {processing ? (
+        <>
+          <Progress c={c} />
+          <div className="actions">
+            <button onClick={pause} disabled={busy}>
+              {busy ? "Pausing…" : "Pause processing"}
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <nav className="tabs" aria-label="Campaign sections">
+            {tabs.map((t) => (
+              <a
+                key={t}
+                aria-current={tab === t ? "page" : undefined}
+                href={campaignLink(id, t)}
+              >
+                {t}
+              </a>
+            ))}
+          </nav>
+          {tab === "Overview" && (
+            <>
+              <Overview c={c} />
+              {["review", "paused", "failed"].includes(c.status) && (
+                <div className="actions">
+                  <a className="primary" href={campaignLink(id, "Prompts")}>
+                    {c.status === "review"
+                      ? "Review prompts"
+                      : c.status === "paused"
+                        ? "Resume campaign"
+                        : "Review failed run"}
+                  </a>
+                </div>
+              )}
+            </>
+          )}
+          {tab === "Prompts" && (
+            <Prompts key={c.status} c={c} reload={reload} />
+          )}
+          {tab === "Leads" && <Leads c={c} />}
+          {tab === "Files" && (
+            <section className="card">
+              <h2>Source Files</h2>
+              <dl>
+                <div>
+                  <dt>Leads CSV</dt>
+                  <dd>{c.csv_name}</dd>
+                </div>
+                <div>
+                  <dt>ICP (PDF)</dt>
+                  <dd>{c.pdf_name}</dd>
+                </div>
+              </dl>
+            </section>
+          )}
+        </>
       )}
+    </>
+  );
+}
+function Settings() {
+  const [status, setStatus] = useState(defaultStatus);
+  return (
+    <>
+      <header>
+        <h1>Settings</h1>
+      </header>
+      <section className="card">
+        <label htmlFor="default-view">Default leads view</label>
+        <select
+          id="default-view"
+          value={status}
+          onChange={(e) => {
+            localStorage.setItem("roister.leads.view", e.target.value);
+            setStatus(e.target.value);
+          }}
+        >
+          <option value="">All leads</option>
+          <option value="qualified">Qualified leads</option>
+        </select>
+        <p className="muted">
+          Applies when you open a campaign’s Leads tab in this browser.
+        </p>
+      </section>
     </>
   );
 }
@@ -766,61 +884,56 @@ function App() {
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
-  const id = hash.startsWith("campaign/") ? hash.slice(9) : "";
-  const page =
-    hash === "new" ? "Create campaign" : id ? "Campaign detail" : "Campaigns";
+  const [route, id, section = ""] = hash.split("/");
+  const settings = route === "settings";
   useEffect(() => {
-    document.title = page + " · Lead Desk";
-  }, [page]);
+    document.title =
+      (settings
+        ? "Settings"
+        : route === "new"
+          ? "Create Campaign"
+          : route === "campaign"
+            ? "Campaign Detail"
+            : "Campaigns") + " · roister";
+  }, [route, settings]);
   return (
     <div className="layout">
       <a
-        href="#main-content"
         className="skip"
+        href="#main"
         onClick={(e) => {
           e.preventDefault();
-          document.getElementById("main-content")?.focus();
+          document.getElementById("main")?.focus();
         }}
       >
         Skip to content
       </a>
       <aside>
         <a className="brand" href="#campaigns">
-          <i aria-hidden="true" className="brand-mark">
-            <b />
-            <b />
-            <b />
-          </i>
-          Lead Desk
+          roister
         </a>
-        <a className="side-link" href="#campaigns">
-          <i aria-hidden="true">▦</i> Campaigns
-        </a>
+        <nav aria-label="Workspace">
+          <a href="#campaigns" aria-current={!settings ? "page" : undefined}>
+            <Icon name="layers" />
+            Campaigns
+          </a>
+          <a href="#settings" aria-current={settings ? "page" : undefined}>
+            <Icon name="settings" />
+            Settings
+          </a>
+        </nav>
       </aside>
-      <div className="content">
-        <div className="crumb">
-          <a href="#campaigns">Workspace</a>
-          <span>/</span>
-          {id || hash === "new" ? (
-            <>
-              <a href="#campaigns">Campaigns</a>
-              <span>/</span>
-              {page}
-            </>
-          ) : (
-            "Campaigns"
-          )}
-        </div>
-        <main tabIndex={-1} id="main-content">
-          {hash === "new" ? (
-            <Create />
-          ) : id ? (
-            <CampaignPage key={id} id={id} />
-          ) : (
-            <Dashboard />
-          )}
-        </main>
-      </div>
+      <main id="main" tabIndex={-1}>
+        {settings ? (
+          <Settings />
+        ) : route === "new" ? (
+          <Create />
+        ) : route === "campaign" && id ? (
+          <CampaignPage key={id} id={id} section={section} />
+        ) : (
+          <Dashboard />
+        )}
+      </main>
     </div>
   );
 }

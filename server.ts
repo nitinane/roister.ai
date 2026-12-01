@@ -106,6 +106,11 @@ app.get('/api/campaigns/:id', async (_req,res) => {
     if (row.title_fit) counts['title_'+row.title_fit] += row.n
     if (['blank','duplicate','malformed','parse_error','qualified','personal','mismatch'].includes(row.status)) counts[row.status] += row.n
   }
+  if (['preparing','company','title','finalizing'].includes(c.status)) {
+    const scored = await pool.query(`SELECT count(*) FILTER (WHERE stage='company')::int companies_scored,
+      count(*) FILTER (WHERE stage='title')::int titles_scored FROM fit_cache WHERE campaign_id=$1`, [c.id])
+    Object.assign(counts, scored.rows[0])
+  }
   res.json({...c,counts})
 })
 app.post('/api/campaigns/:id/start', async (req,res) => {

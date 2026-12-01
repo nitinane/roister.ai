@@ -2,7 +2,7 @@
 
 Qualify a contact list against a client's ideal customer profile (ICP). Upload a CSV and a profile PDF, review the two scoring prompts, then inspect the rows that passed or dropped out. The exported CSV contains the qualified contacts in their original column order.
 
-![Completed campaign showing both fit decisions and the final outcome for each contact](docs/images/lead-results.png)
+![Completed campaign showing the company and title verdict for each contact](docs/images/lead-results.png)
 
 *Example campaign with fictional contacts and fixed model responses. Mary qualifies. Owen works at a matching company but holds a different role. Sam's company fails the first check, so his title stays unscored.*
 
@@ -34,11 +34,13 @@ Run `npm run dev` and open **http://localhost:3000**. This builds the React clie
 2. **Review the targeting criteria.** The model reads the PDF and generates separate company and title prompts. Edit them before starting. For the supplied ICP, check the active *Market Research & Consulting Firms* segment, its 51–200 employee range, North America or Europe, and the primary and secondary buyer titles.
 3. **Score in order.** Company scoring uses attributes including industry, description, employee count and location. Only company passes enter title scoring. The worker submits the title, department and seniority against the saved title prompt.
 4. **Apply the final checks.** A lead must pass both scoring stages. The finalizer then checks the mailbox provider and company domain and cleans names on qualified rows. A public mailbox can pass when the company itself uses that provider's domain.
-5. **Inspect and export.** Overview reconciles the totals. Leads lets you combine outcome, company fit and title fit filters. A dash means that stage has no verdict. Export always downloads the full qualified list. The Prompts tab retains the criteria used for that campaign.
+5. **Inspect and export.** Overview reconciles the totals. Leads lets you combine status, company fit and title fit filters. Select a row's checkbox to inspect its source line, job title, outcome and any import error. A dash means that stage has no verdict. Export CSV downloads the full qualified list. The Prompts tab retains the criteria used for that campaign.
 
 ![Prompt review screen with separate editable company and buyer criteria](docs/images/prompt-review.png)
 
 *The two prompts can be edited independently before scoring starts. The screenshot uses the same local demonstration campaign as the results table.*
+
+Browse the other campaign screens: [Campaigns](docs/images/campaigns.png) · [Create Campaign](docs/images/create-campaign.png) · [Processing](docs/images/processing.png) · [Overview](docs/images/overview.png).
 
 ## Architecture
 
