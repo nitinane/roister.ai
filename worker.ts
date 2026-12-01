@@ -1,0 +1,177 @@
+import { createHash } from "node:crypto";
+import type { Pool, PoolClient } from "pg";
+import { classify, cleanRow, companyEvidence, generatePrompts, postCheck, titleEvidence } from "./pipeline.ts";
+import type { LeadRow } from "./pipeline.ts";
+
+type Stage = "preparing" | "company" | "title" | "finalizing";
+type Campaign = { id: string; status: Stage; company_prompt: string; title_prompt: string; icp_text: string };
+type Source = { line: number; email: string; original: LeadRow };
+type Verdict = "fit" | "no_fit";
+
+async function score(db: PoolClient, campaign: Campaign, rows: Source[]) {
+  const company = campaign.status === "company";
+  const prompt = company ? campaign.company_prompt : campaign.title_prompt;
+  const evidence = new Map<string, Record<string, string>>();
+  const rowKeys = rows.map(({ original }) => {
+    const item = company ? companyEvidence(original) : titleEvidence(original);
+    const key = createHash("sha256").update(JSON.stringify([prompt, item])).digest("hex");
+    evidence.set(key, item);
+    return key;
+  });
+
+  const cached = await db.query<{ digest: string; verdict: Verdict }>(
+    "select digest, verdict from fit_cache where campaign_id=$1 and stage=$2 and digest=any($3::text[])",
+    [campaign.id, campaign.status, [...evidence.keys()]],
+  );
+  const verdicts = new Map(cached.rows.map(r => [r.digest, r.verdict]));
+  const missing = [...evidence].filter(([key]) => !verdicts.has(key));
+  if (missing.length) {
+    const answers = await classify(prompt, missing.map(([, item]) => item));
+    const fresh = missing.map(([digest], index) => ({ digest, verdict: answers[index] }));
+    await db.query(
+      `insert into fit_cache (campaign_id,stage,digest,verdict)
+       select $1,$2,digest,verdict from jsonb_to_recordset($3) r(digest text, verdict text)`,
+      [campaign.id, campaign.status, JSON.stringify(fresh)],
+    );
+    for (const { digest, verdict } of fresh) verdicts.set(digest, verdict);
+  }
+
+  const updates = rows.map(({ line }, index) => {
+    const verdict = verdicts.get(rowKeys[index]);
+    return { line, verdict, status: campaign.status + (verdict === "fit" ? "_pass" : "_no_fit") };
+  });
+  const column = company ? "company_fit" : "title_fit";
+  await db.query(
+    `update leads l set ${column}=r.verdict, status=r.status
+     from jsonb_to_recordset($2) r(line int, verdict text, status text)
+     where l.campaign_id=$1 and l.line=r.line`,
+    [campaign.id, JSON.stringify(updates)],
+  );
+}
+
+async function finalize(db: PoolClient, id: string, rows: Source[]) {
+  const updates = rows.map(({ line, email, original }) => {
+    const row = { ...original, Email: email };
+    const reason = postCheck(row);
+    const status = reason === "personal_email" ? "personal" : reason ? "mismatch" : "qualified";
+    const cleaned = status === "qualified" ? cleanRow(row) : null;
+    return { line, status, cleaned };
+  });
+  await db.query(
+    `update leads l set status=r.status, cleaned=r.cleaned,
+       first_name=coalesce(r.cleaned->>'First Name',l.first_name),
+       company=coalesce(r.cleaned->>'Company Name',l.company)
+     from jsonb_to_recordset($2) r(line int, status text, cleaned jsonb)
+     where l.campaign_id=$1 and l.line=r.line`,
+    [id, JSON.stringify(updates)],
+  );
+}
+
+const stages = {
+  company: { input: "pending", next: "title", size: 12 },
+  title: { input: "company_pass", next: "finalizing", size: 32 },
+  finalizing: { input: "title_pass", next: "complete", size: 200 },
+} as const;
+
+async function advance(db: PoolClient, job: Campaign) {
+  if (job.status === "preparing") {
+    const prompts = await generatePrompts(job.icp_text);
+    await db.query(
+      "update campaigns set company_prompt=$2, title_prompt=$3, status='review', resume_stage=null where id=$1",
+      [job.id, prompts.company, prompts.title],
+    );
+    return;
+  }
+  const stage = stages[job.status];
+  const batch = await db.query<Source>(
+    "select line,email,original from leads where campaign_id=$1 and status=$2 order by line limit $3",
+    [job.id, stage.input, stage.size],
+  );
+  if (!batch.rows.length) {
+    await db.query("update campaigns set status=$2, resume_stage=null where id=$1", [job.id, stage.next]);
+  } else if (job.status === "finalizing") {
+    await finalize(db, job.id, batch.rows);
+  } else {
+    await score(db, job, batch.rows);
+  }
+}
+
+// Each transaction covers one bounded batch. A dropped connection releases its
+// lock and rolls back both the decisions and their cache entries.
+async function processNext(pool: Pool, previous: string | null) {
+  const db = await pool.connect();
+  try {
+    await db.query("BEGIN");
+    const { rows } = await db.query<Campaign>(
+      `select id,status,company_prompt,title_prompt,
+         case when status='preparing' then icp_text else '' end as icp_text from campaigns
+       where status in ('preparing','company','title','finalizing')
+       order by (id > $1::uuid) desc, id limit 1 for update skip locked`,
+      [previous],
+    );
+    const job = rows[0];
+    if (job) {
+      await db.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [job.id]);
+      await db.query("SAVEPOINT batch");
+      try {
+        await advance(db, job);
+      } catch (err) {
+        await db.query("ROLLBACK TO SAVEPOINT batch");
+        const message = err instanceof Error ? err.message : "Processing failed";
+        await db.query("update campaigns set status='failed', resume_stage=$2, error=$3 where id=$1",
+          [job.id, job.status, message.slice(0, 300)]);
+      }
+    }
+    await db.query("COMMIT");
+    return job?.id ?? null;
+  } catch (err) {
+    await db.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    db.release();
+  }
+}
+
+export function runWorker(pool: Pool) {
+  let stopped = false;
+  let running = false;
+  let requested = false;
+  let previous: string | null = null;
+  let timer: ReturnType<typeof setTimeout>;
+  async function tick() {
+    running = true;
+    requested = false;
+    // New work wakes the local process. The sweep also discovers work left
+    // behind by another process, while allowing an idle Neon compute to sleep.
+    let delay = 15 * 60_000;
+    try {
+      const processed = await processNext(pool, previous);
+      if (processed) {
+        previous = processed;
+        delay = 0;
+      }
+    } catch (err) {
+      console.error("Campaign worker:", err instanceof Error ? err.message : "Database unavailable");
+      delay = 30_000;
+    }
+    running = false;
+    if (!stopped) timer = setTimeout(tick, requested ? 0 : delay);
+  }
+  function wake() {
+    if (stopped) return;
+    if (running) {
+      requested = true;
+      return;
+    }
+    clearTimeout(timer);
+    timer = setTimeout(tick, 0);
+  }
+  wake();
+  return {
+    wake,
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+    },
+  };
+}

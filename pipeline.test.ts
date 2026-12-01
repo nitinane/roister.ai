@@ -1,0 +1,72 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Readable } from "node:stream";
+import { classify, cleanRow, companyEvidence, generatePrompts, postCheck, preprocess, readCsv, titleEvidence } from "./pipeline.ts";
+
+test("CSV records survive quoted line breaks and malformed neighbors", async () => {
+  const source = [
+    "\uFEFFEmail,First Name,Title,Company Name,Company Website",
+    'one@acme.com,One,VP,"Acme, ""Global""',
+    'Research",acme.com',
+    "bad,width",
+    'unclosed,"quote',
+    "two@acme.com,Two,PM,Acme,acme.com",
+  ];
+  const results = [];
+  for await (const row of readCsv(Readable.from([source.join("\r\n")]))) results.push(row);
+  assert.deepEqual(results.map(r => [r.rowNumber, !!r.error]), [[2,false],[4,true],[5,true],[6,false]]);
+  assert.equal(results[0].data["Company Name"], 'Acme, "Global"\nResearch');
+  assert.equal(results[3].data.Email, "two@acme.com");
+});
+
+test("preprocessing keeps the first valid address once per campaign", () => {
+  const seen = new Set<string>();
+  for (const [email, expected] of [
+    [" ", "blank_email"], ["a..b@acme.com","malformed_email"], ["me@-bad.com","malformed_email"],
+    [" A+B@Acme.com ",null], ["a+b@acme.com","duplicate_email"],
+  ] as const) assert.equal(preprocess({Email:email}, seen), expected);
+});
+
+test("personal mail exception and registrable domain matching", () => {
+  for (const [email, website, expected] of [
+    ["a@gmail.com","acme.com","personal_email"], ["a@gmail.com","https://www.gmail.com/team",null],
+    ["a@acme.io","www.acme.co.uk",null], ["a@sales.acme.com","acme.com",null],
+    ["a@else.co.uk","acme.co.uk","domain_mismatch"], ["a@acme.com","","domain_mismatch"],
+    ["a@north.github.io","south.github.io","domain_mismatch"],
+  ] as const) assert.equal(postCheck({Email:email, "Company Website":website}), expected);
+});
+
+test("clean export updates related columns while preserving the uploaded row", () => {
+  const row = {"First Name":"🎉 Dr. Mary Ann","Last Name":"O’Neil","Full Name":"Dr. Mary Ann O’Neil",
+    "Company Name":"TFWW, Inc (TForce Worldwide)","Organization":"Northwind L.L.C.",
+    "Company Name for Emails":"Acme Pte., Ltd."};
+  assert.deepEqual(cleanRow(row), {"First Name":"Mary","Last Name":"O’Neil","Full Name":"Mary O’Neil",
+    "Company Name":"TForce Worldwide", "Organization":"Northwind","Company Name for Emails":"Acme"});
+  assert.equal(row["First Name"], "🎉 Dr. Mary Ann");
+  assert.equal(cleanRow({"First Name":"Jane Smith","Company Name":"Forceget - Powered by AI"})["First Name"], "Jane Smith");
+  assert.equal(cleanRow({"Company Name":"Forceget - Powered by AI"})["Company Name"], "Forceget");
+});
+
+test("only company attributes and role evidence reach classification", () => {
+  const row = {Email:"person@example.com", "Full Name":"Example Person", "Company Name":"Acme", Title:"CTO"};
+  assert.deepEqual(companyEvidence(row), {"Company Name":"Acme"});
+  assert.deepEqual(titleEvidence(row), {Title:"CTO"});
+});
+
+test("model decisions must form a complete mapping, independent of reply order", async t => {
+  const original = {key: process.env.LLM_API_KEY, model: process.env.LLM_MODEL};
+  process.env.LLM_API_KEY = "test-only";
+  process.env.LLM_MODEL = "test-only";
+  t.after(() => {
+    for (const [key,val] of [["LLM_API_KEY",original.key],["LLM_MODEL",original.model]] as const) {
+      if (val === undefined) delete process.env[key]; else process.env[key] = val;
+    }
+  });
+  let response: unknown = {results:[{id:1,verdict:"no_fit"},{id:0,verdict:"fit"}]};
+  t.mock.method(globalThis,"fetch", async () => Response.json({choices:[{message:{content:JSON.stringify(response)}}]}));
+  assert.deepEqual(await classify("Target directors", [{Title:"Director"},{Title:"Intern"}]), ["fit","no_fit"]);
+  response = {results:[{id:0,verdict:"fit"},{id:0,verdict:"no_fit"}]};
+  await assert.rejects(() => classify("rule", [{},{}]), /duplicate/);
+  response = {company:" Firms ", title:" Directors "};
+  assert.deepEqual(await generatePrompts("sample profile"), {company:"Firms", title:"Directors"});
+});
