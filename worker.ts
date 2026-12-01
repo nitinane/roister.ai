@@ -4,9 +4,15 @@ import { classify, cleanRow, companyEvidence, generatePrompts, outsideHeadcount,
 import type { LeadRow } from "./pipeline.ts";
 
 type Stage = "preparing" | "company" | "title" | "finalizing";
-type Campaign = { id: string; status: Stage; company_prompt: string; title_prompt: string; icp_text: string; retry_at: Date | null };
+type Campaign = { id: string; owner: string; status: Stage; company_prompt: string; title_prompt: string; icp_text: string; retry_at: Date | null };
 type Source = { line: number; email: string; original: LeadRow };
 type Verdict = "fit" | "no_fit";
+
+// Bump the version when changing extraction or scoring instructions.
+function modelKey(stage: Stage, input: string) {
+  return createHash("sha256").update(JSON.stringify([1, process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1",
+    process.env.LLM_MODEL || "openai/gpt-oss-20b", stage, input])).digest("hex");
+}
 
 async function score(db: PoolClient, campaign: Campaign, rows: Source[]) {
   const company = campaign.status === "company";
@@ -27,8 +33,19 @@ async function score(db: PoolClient, campaign: Campaign, rows: Source[]) {
   const missing = [...evidence].filter(([key]) => !verdicts.has(key));
   if (missing.length) {
     const eligible = missing.filter(([,item])=>!company || !outsideHeadcount(prompt,item));
-    const answers = await classify(prompt, eligible.map(([, item]) => item),company);
-    const accepted = new Map(eligible.map(([key],i)=>[key,answers[i]]));
+    const keys = eligible.map(([digest]) => modelKey(campaign.status, digest));
+    const reused = await db.query<{digest:string; result:Verdict}>(
+      "select digest,result from model_cache where owner=$1 and digest=any($2::text[])", [campaign.owner, keys]);
+    const known = new Map(reused.rows.map(row => [row.digest,row.result]));
+    const unseen = eligible.filter((_,i) => !known.has(keys[i]));
+    const answers = await classify(prompt, unseen.map(([,item]) => item), company);
+    const additions = unseen.map(([digest],i) => ({digest:modelKey(campaign.status,digest),result:answers[i]}));
+    if (additions.length) {
+      await db.query(`insert into model_cache(owner,digest,result) select $1,r.digest,r.result
+        from jsonb_to_recordset($2) r(digest text,result jsonb) on conflict do nothing`,[campaign.owner,JSON.stringify(additions)]);
+      for (const row of additions) known.set(row.digest,row.result);
+    }
+    const accepted = new Map(eligible.map(([digest],i) => [digest,known.get(keys[i])]));
     const fresh = missing.map(([digest]) => ({digest, verdict: accepted.get(digest) ?? "no_fit"}));
     await db.query(
       `insert into fit_cache (campaign_id,stage,digest,verdict)
@@ -77,7 +94,11 @@ const stages = {
 
 async function advance(db: PoolClient, job: Campaign) {
   if (job.status === "preparing") {
-    const prompts = await generatePrompts(job.icp_text);
+    const digest = modelKey("preparing", job.icp_text);
+    const cached = await db.query("select result from model_cache where owner=$1 and digest=$2",[job.owner,digest]);
+    const prompts = cached.rows[0]?.result ?? await generatePrompts(job.icp_text);
+    if (!cached.rowCount) await db.query("insert into model_cache values ($1,$2,$3) on conflict do nothing",
+      [job.owner,digest,JSON.stringify(prompts)]);
     await db.query(
       "update campaigns set company_prompt=$2, title_prompt=$3, status='review', resume_stage=null where id=$1",
       [job.id, prompts.company, prompts.title],
@@ -105,7 +126,7 @@ export async function processNext(pool: Pool, previous: string | null, campaignI
   try {
     await db.query("BEGIN");
     const { rows } = await db.query<Campaign>(
-      `select id,status,company_prompt,title_prompt,retry_at,
+      `select id,owner,status,company_prompt,title_prompt,retry_at,
          case when status='preparing' then icp_text else '' end as icp_text from campaigns
        where status in ('preparing','company','title','finalizing') and ($2::uuid is null or id=$2)
        and ($2::uuid is not null or retry_at is null or retry_at <= now())

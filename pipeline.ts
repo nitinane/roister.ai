@@ -174,6 +174,8 @@ async function chat(system: string, payload: unknown, schema?: object): Promise<
       headers: { Authorization: `Bearer ${LLM_API_KEY}`, "Content-Type": "application/json" },
       signal: AbortSignal.timeout(90_000),
       body: JSON.stringify({
+        ...(url === "https://api.groq.com/openai/v1/chat/completions" && /^openai\/gpt-oss-(20|120)b$/.test(LLM_MODEL)
+          ? {reasoning_effort:"low"} : {}),
         model: LLM_MODEL, response_format: schema
           ? {type: "json_schema", json_schema: {name: "qualification", strict: true, schema}}
           : {type: "json_object"},

@@ -88,6 +88,7 @@ test("model decisions must form a complete mapping, independent of reply order",
     assert.equal(url, "https://api.groq.com/openai/v1/chat/completions");
     const body = JSON.parse(String(init.body));
     assert.equal(body.model, "openai/gpt-oss-20b");
+    assert.equal(body.reasoning_effort, "low");
     if (JSON.parse(body.messages[1].content).profile) {
       assert.equal(body.response_format.type, "json_schema");
       assert.equal(body.response_format.json_schema.strict, true);
