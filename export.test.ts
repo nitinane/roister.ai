@@ -67,7 +67,7 @@ test("HTTP upload, qualification and legacy CSV exports preserve rows and consum
     if (payload.records) {
       decisions = Object.fromEntries(payload.records.map(({id,attributes}:{id:number;attributes:Record<string,string>})=>
         [id,stage === "title" ? attributes.Title === "Sales Director" ? "fit" : "no_fit" : Number(attributes["Company Size"])>=51 ? attributes["Company Size"] : ""]));
-    } else if (payload.rows) decisions = {d:payload.rows.map(([id]:[number])=>id+"|M")};
+    } else if (payload.rows) decisions = {d:payload.rows.map(([id]:[number])=>id+"|U")};
     const content = JSON.stringify(decisions);
     inputBytes += Buffer.byteLength(JSON.stringify([body.messages,body.response_format]));
     outputBytes += Buffer.byteLength(content);
@@ -105,6 +105,10 @@ test("HTTP upload, qualification and legacy CSV exports preserve rows and consum
       "ben@lab.example,Ben,Sales Analyst,Lab Inc,lab.example,80,France,not a target",
       "cam@small.example,Cam,Director of Sales,Small Ltd,small.example,12,France,too small",
       "amy@lab.example,Duplicate,Sales Director,Lab Inc,lab.example,80,France,duplicate",
+      ...baseline ? [] : [
+        "dee@unknown.example,Dee,Sales Director,Unknown Ltd,unknown.example,,,insufficient employer evidence",
+        "eli@lab.example,Eli,,Lab Inc,lab.example,80,France,missing title",
+      ],
     ].join("\r\n")],{type:"text/csv"}),"synthetic.csv");
     const upload = await get("/api/campaigns",{method:"POST",body:form});
     assert.equal(upload.status,201);
@@ -127,10 +131,18 @@ test("HTTP upload, qualification and legacy CSV exports preserve rows and consum
     assert.equal(start.status,200);
     const done = await waitFor("complete");
     assert.deepEqual([done.counts.total,done.counts.duplicate,done.counts.company_fit,done.counts.company_no_fit,
-      done.counts.title_fit,done.counts.title_no_fit,done.counts.qualified],[4,1,2,1,1,1,1]);
+      done.counts.title_fit,done.counts.title_no_fit,done.counts.qualified],
+    baseline ? [4,1,2,1,1,1,1] : [6,1,3,1,1,1,1]);
     if (!baseline) {
-      assert.equal(done.usage.requests.length,1);
-      assert.equal(Number(done.usage.requests[0].reported),40);
+      assert.equal(done.usage.requests.length,2);
+      assert.ok(done.usage.requests.every((entry:{reported:string})=>Number(entry.reported)===40));
+      assert.equal(done.counts.company_uncertain,1);
+      assert.equal(done.counts.title_uncertain,1);
+      for (const [status, line] of [["company_uncertain",6],["title_uncertain",7]] as const) {
+        const result = await (await get(path+"/leads?status="+status)).json();
+        assert.equal(result.total,1);
+        assert.equal(result.rows[0].line,line);
+      }
       assert.ok(done.usage.work.some((w:{local_decisions:string})=>Number(w.local_decisions)>0));
     }
     const callsBeforeReads = modelRequests.length;
@@ -154,7 +166,7 @@ test("HTTP upload, qualification and legacy CSV exports preserve rows and consum
       Buffer.from('\ufeff"Notes","Email","Company Name"\r\n"said ""yes""\nnext","amy@lab.example","Lab"\r\n'));
     assert.equal((await fetch(base+legacy+"/export")).status,404);
     assert.equal(modelRequests.length,callsBeforeReads);
-    assert.deepEqual(modelRequests,baseline ? ["prepare","company","title"] : ["prepare"]);
+    assert.deepEqual(modelRequests,baseline ? ["prepare","company","title"] : ["prepare","company"]);
     console.log(JSON.stringify({implementation:baseline ? "baseline" : "optimized",modelRequests,inputBytes,outputBytes,
       labeledCompanyMatches:3,labeledTitleMatches:2,qualifiedMatches:1,work:done.usage?.work}));
   } finally {

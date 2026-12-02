@@ -84,13 +84,24 @@ create table if not exists leads (
   title text not null default '',
   company_fit text check (company_fit in ('fit','no_fit')),
   title_fit text check (title_fit in ('fit','no_fit')),
-  status text not null default 'pending' check (status in
+  status text not null default 'pending' constraint leads_status_check_v2 check (status in
     ('pending','blank','malformed','duplicate','parse_error','company_no_fit',
-     'company_pass','title_no_fit','title_pass','personal','mismatch','qualified')),
+     'company_pass','company_uncertain','title_no_fit','title_pass','title_uncertain','personal','mismatch','qualified')),
   original jsonb not null default '{}',
   cleaned jsonb,
   primary key (campaign_id, line)
 );
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conrelid='leads'::regclass and conname='leads_status_check_v2') then
+    alter table leads add constraint leads_status_check_v2 check (status in
+      ('pending','blank','malformed','duplicate','parse_error','company_no_fit','company_pass',
+       'company_uncertain','title_no_fit','title_pass','title_uncertain','personal','mismatch','qualified'));
+    alter table leads drop constraint if exists leads_status_check;
+  end if;
+end
+$$;
 
 create index if not exists leads_by_status on leads(campaign_id, status, line);
 alter table leads add column if not exists parse_message text;

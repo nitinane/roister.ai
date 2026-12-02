@@ -55,6 +55,8 @@ const statusNames: Record<string, string> = {
   parse_error: "Import error",
   company_no_fit: "Company no fit",
   title_no_fit: "Title no fit",
+  company_uncertain: "Company evidence insufficient",
+  title_uncertain: "Title evidence insufficient",
   fit: "Fit",
   no_fit: "No fit",
 };
@@ -386,8 +388,8 @@ function Progress({ c }: { c: Detail }) {
   const n = c.counts;
   // Import and cleaning commit before the campaign becomes visible.
   const stage = c.status === "title" ? 3 : c.status === "finalizing" ? 4 : 2;
-  const company = n.company_fit + n.company_no_fit,
-    title = n.title_fit + n.title_no_fit;
+  const company = n.company_fit + n.company_no_fit + (n.company_uncertain || 0),
+    title = n.title_fit + n.title_no_fit + (n.title_uncertain || 0);
   const fraction =
     c.status === "company"
       ? company / Math.max(1, n.clean)
@@ -482,6 +484,8 @@ function Overview({ c }: { c: Detail }) {
             ["Duplicate emails (dropped)", n.duplicate],
             ["Company no fit", n.company_no_fit],
             ["Title no fit", n.title_no_fit],
+            ...(n.company_uncertain ? [["Insufficient company evidence", n.company_uncertain]] : []),
+            ...(n.title_uncertain ? [["Insufficient title evidence", n.title_uncertain]] : []),
             ...(n.parse_error ? [["Import errors", n.parse_error]] : []),
           ].map(([label, value]) => (
             <div key={label}>
@@ -757,6 +761,8 @@ function Leads({ c }: { c: Detail }) {
                   "parse_error",
                   "company_no_fit",
                   "title_no_fit",
+                  "company_uncertain",
+                  "title_uncertain",
                   "personal",
                   "mismatch",
                 ]

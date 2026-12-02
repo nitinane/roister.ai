@@ -64,7 +64,15 @@ async function score(db:PoolClient, meteringPool:Pool, campaign:Campaign, rows:S
   }
 
   const hits:Result[] = [], local:Result[] = [], unresolved:Group[] = [];
-  let undecidable = 0;
+  const undecidable:Group[] = [];
+  async function checkpointUncertain(groups:Group[]) {
+    if (!groups.length) return;
+    // Insufficient evidence applies to a lead in this run. Keep it out of the shared verdict cache.
+    await db.query("update leads set status=$2 where campaign_id=$1 and line=any($3::int[])",
+      [campaign.id,stage+"_uncertain",groups.flatMap(group=>group.lines)]);
+    await db.query("RELEASE SAVEPOINT batch");
+    await db.query("SAVEPOINT batch");
+  }
   for (const group of groups.values()) {
     const decision = company && !campaign.rules && outsideHeadcount(prompt,group.item)
       ? "REJECT" : evaluateRules(campaign.rules,stage,prompt,group.item);
@@ -75,21 +83,22 @@ async function score(db:PoolClient, meteringPool:Pool, campaign:Campaign, rows:S
     const hit = known.get(group.digest);
     if (hit) { hits.push({group,verdict:hit}); continue; }
     if (decision === "UNCERTAIN") {
-      if (titleRules && !needsTitleExtraction(group.item)) undecidable += group.lines.length;
+      if (titleRules && !needsTitleExtraction(group.item)) undecidable.push(group);
       else unresolved.push(group);
     }
     else local.push({group,verdict:decision === "PASS" ? "fit" : "no_fit"});
   }
   await checkpoint(hits,"cacheHits");
   await checkpoint(local,"localDecisions");
+  await checkpointUncertain(undecidable);
   if (unresolved.length) {
     const items = unresolved.map(group=>group.item);
     const rubric = unresolvedPrompt(campaign.rules,stage,prompt,items);
     await classify(rubric,items,company, async accepted => {
       await checkpoint(accepted.map(({index,verdict})=>({group:unresolved[index],verdict})),"aiEvaluations");
-    },titleRules ? (item,spans)=>extractedTitleDecision(titleRules,item,spans) : undefined);
+    },titleRules ? (item,spans)=>extractedTitleDecision(titleRules,item,spans) : undefined,
+    indices=>checkpointUncertain(indices.map(index=>unresolved[index])));
   }
-  if (undecidable) throw new Error(`Insufficient or conflicting title evidence for ${undecidable} unresolved record(s).`);
 }
 
 async function finalize(db: PoolClient, id: string, rows: Source[]) {

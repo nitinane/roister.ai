@@ -161,7 +161,8 @@ function parseDecisions(value:unknown, batch:Indexed[], company:boolean, note:(c
 }
 
 export async function classify(prompt:string, items:LeadRow[], company = false,
-  onDecisions?: (rows:Decision[])=>Promise<void>, facts?:FactDecision):Promise<Verdict[]> {
+  onDecisions?: (rows:Decision[])=>Promise<void>, facts?:FactDecision,
+  onUncertain?: (indices:number[])=>Promise<void>):Promise<Verdict[]> {
   const verdicts:Verdict[] = [];
   const system = facts ? factSystem : company ? companySystem : titleSystem;
   const rubric = facts ? "" : prompt;
@@ -185,13 +186,18 @@ export async function classify(prompt:string, items:LeadRow[], company = false,
     if (Object.keys(failures).length) console.warn("Model response validation",company ? "company" : "title",failures);
     const accepted:Decision[] = [];
     const missing:Indexed[] = [];
+    const uncertain:number[] = [];
     for (const row of batch) {
       const result = parsed.get(row.index);
       if (!result) missing.push(row);
-      else if (result === "unknown") unknown++;
+      else if (result === "unknown") uncertain.push(row.index);
       else {verdicts[row.index] = result; accepted.push({index:row.index,verdict:result});}
     }
     if (accepted.length) await onDecisions?.(accepted);
+    if (uncertain.length) {
+      if (onUncertain) await onUncertain(uncertain);
+      else unknown += uncertain.length;
+    }
     if (!missing.length) return;
     if (!capacity && malformedRetries >= 2) {invalid += missing.length; return;}
     const nextMalformed = malformedRetries + (capacity ? 0 : 1);

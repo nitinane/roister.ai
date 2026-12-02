@@ -96,9 +96,11 @@ The brief specifies evaluation with the supplied list and a larger list of the s
 | Persistence and export | Refresh a completed campaign and select Qualified. Count data records in the downloaded CSV. | Export count equals Final qualified leads. Original headers and source order are preserved. |
 | Scale and recovery | Run a larger CSV, pause mid-stage, resume, and restart the service after a batch commits. | Committed rows retain their verdicts. Processing finishes and the export reconciles with the saved list. |
 
-For a completed run, **after cleaning = company fit + company no fit**, **company fit = title fit + title no fit**, and **title fit = personal email + domain mismatch + qualified**. These checks also work on an evaluator's unfamiliar dataset.
+An input with insufficient evidence is visible in Leads and Overview at the stage where it stopped. Other leads continue to qualify, and the CSV contains only fully qualified leads.
 
-Local verification covered the supplied CSV and a 30,000-row synthetic upload with repeated scoring inputs using PostgreSQL and a test model endpoint. Those runs exercised processing and export. Live classification quality still needs a review against the ICP using the deployment's configured model.
+For a completed run, **after cleaning = company fit + company no fit + insufficient company evidence**, **company fit = title fit + title no fit + insufficient title evidence**, and **title fit = personal email + domain mismatch + qualified**.
+
+The local scale test uploaded a 30,000-row fictional CSV through the chunked HTTP API, qualified leads against a fictional ICP and exported all 29,995 qualified rows. The campaign completed with one company and one title marked as insufficient evidence. The test used PostgreSQL and a controlled model with repeated scoring inputs. Live throughput for a file with mostly unique scoring inputs depends on provider capacity.
 
 ## Deployment and submission
 

@@ -108,14 +108,14 @@ app.use('/api/campaigns/:id', async (req,res,next) => {
 app.get('/api/campaigns/:id', async (_req,res) => {
   const c = res.locals.campaign
   const counts: Record<string,number> = Object.fromEntries(
-    'total clean company_fit company_no_fit title_fit title_no_fit qualified blank malformed duplicate personal mismatch parse_error'.split(' ').map(k=>[k,0]))
+    'total clean company_fit company_no_fit company_uncertain title_fit title_no_fit title_uncertain qualified blank malformed duplicate personal mismatch parse_error'.split(' ').map(k=>[k,0]))
   const {rows} = await pool.query('SELECT status,company_fit,title_fit,count(*)::int n FROM leads WHERE campaign_id=$1 GROUP BY 1,2,3',[c.id])
   for (const row of rows) {
     counts.total += row.n
     if (!['blank','duplicate','malformed','parse_error'].includes(row.status)) counts.clean += row.n
     if (row.company_fit) counts['company_'+row.company_fit] += row.n
     if (row.title_fit) counts['title_'+row.title_fit] += row.n
-    if (['blank','duplicate','malformed','parse_error','qualified','personal','mismatch'].includes(row.status)) counts[row.status] += row.n
+    if (['blank','duplicate','malformed','parse_error','qualified','personal','mismatch','company_uncertain','title_uncertain'].includes(row.status)) counts[row.status] += row.n
   }
   if (['preparing','company','title','finalizing'].includes(c.status)) {
     const scored = await pool.query(`SELECT count(*) FILTER (WHERE stage='company')::int companies_scored,
