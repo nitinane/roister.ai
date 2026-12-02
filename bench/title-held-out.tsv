@@ -1,0 +1,5 @@
+id	company	domain	size	country	description	title	department	seniority	company_label	title_label	final_label
+31	Quartz Studies	quartz.example	82	Canada	Sells commissioned consumer market studies.	Regional Director of Sales | VP of Partnerships	Sales	Director	fit	fit	fit
+32	Quartz Studies	quartz.example	82	Canada	Sells commissioned consumer market studies.	VP of Sales · Director of Strategy	Sales	VP	fit	no_fit	no_fit
+33	Amber Studies	amber.example	95	France	Sells primary market research.	Deputy Director of Sales | Partnerships Analyst	Sales	Director	fit	no_fit	no_fit
+34	Amber Studies	amber.example	95	France	Sells primary market research.	Global Sales Manager • VP of Strategy	Sales	Manager	fit	fit	fit

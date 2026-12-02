@@ -1,4 +1,4 @@
-﻿# Lead Desk
+# Lead Desk
 
 Qualify a contact list against a client's ideal customer profile (ICP). Upload a CSV and a profile PDF, review the two scoring prompts, then inspect the rows that passed or dropped out. The exported CSV contains the qualified contacts in their original column order.
 
@@ -51,22 +51,24 @@ flowchart LR
     UI["React campaign workspace"] -->|"Uploads, prompt edits, queries"| API["Node.js / Express"]
     API -->|"Original rows and ICP text"| DB[("PostgreSQL · Neon")]
     API -->|"Wake after import or start"| W["Background worker"]
-    W -->|"ICP or batch of company / role attributes"| M["Chat model API"]
+    W -->|"Unresolved inputs in token-sized batches"| M["Groq"]
     M -->|"Prompts or fit decisions"| W
-    W -->|"Commit batch outcomes and cache"| DB
+    W -->|"Rules, workspace cache, usage and checkpoints"| DB
     DB -->|"Counts, pages and cleaned rows"| API
     API -->|"Progress and qualified CSV"| UI
 ```
 
 The browser and API share one origin. An HTTP-only cookie identifies the workspace. To reopen its campaigns, use the same browser profile. Locally the Node process runs the worker. On Vercel a private queue consumer runs one database batch per invocation and schedules the next, so closing the browser does not interrupt scoring.
 
-Prompt generation extracts quotations from the uploaded ICP for each targeting dimension and checks them against its text. It builds the two editable instructions from those fields. Scoring requires one verdict per input ID. Both stages use the same approved prompt throughout a campaign.
+Prompt generation validates quotations from the uploaded ICP and stores structured rules alongside both editable prompts. The worker checks the approved prompt against its generated version before applying the structured rules. Explicit headcount, location and well-defined role constraints can resolve locally. Industry, business descriptions, custom instructions and conflicting evidence go through model scoring when they require interpretation.
 
 | Source | What to follow |
 | --- | --- |
 | [server.ts](server.ts) | Upload transaction, workspace ownership, filters, summary and CSV response |
 | [pipeline.ts](pipeline.ts) | Record parsing, email and name rules, model inputs and response validation |
-| [worker.ts](worker.ts) | Stage transitions, per-campaign scoring cache and batch checkpoints |
+| [worker.ts](worker.ts) | Rule evaluation, workspace cache, stage transitions and checkpoints |
+| [model.ts](model.ts) | Compact scoring protocol, token estimates, adaptive batching and retries |
+| [usage.ts](usage.ts) | Model request ledger, budget reservations and usage analytics |
 | [schema.sql](schema.sql) | Campaigns, lead rows, verdicts and indexes |
 | [web.tsx](web.tsx) | Prompt review, progress, row inspection and export |
 
@@ -74,9 +76,11 @@ Prompt generation extracts quotations from the uploaded ICP for each targeting d
 
 CSV records stream from temporary disk into PostgreSQL in groups of 200. The importer keeps one in-memory set of distinct emails per upload. Limits are 100,000 records, a 160 MB CSV and an 8 MB PDF. The results table reads 50 rows per page. Export streams 200 qualified rows at a time.
 
-The worker fetches eligible rows by campaign, stage and source line. A batch contains up to 12 company records or 32 role records. Identical evidence and prompts reuse a verdict within that campaign. Model latency therefore depends on the number of distinct inputs as well as provider rate limits.
+The worker groups equivalent inputs and reuses decisions from the same workspace, stage, model, rubric and scoring policy. PostgreSQL transaction locks serialize concurrent cache misses. Company requests cap at 48 inputs and title requests at 128, with automatic splitting by estimated request size. `COMPANY_BATCH_SIZE` and `TITLE_BATCH_SIZE` can lower the row caps. `SCORING_REQUEST_TOKENS` defaults to 7,000, `MODEL_CONTEXT_TOKENS` to 131,072 and `MODEL_MAX_OUTPUT_TOKENS` to 8,192.
 
-Each batch commits row updates and cache entries together. Pause takes effect between batches. A restart picks up the next eligible rows from PostgreSQL. If the provider answers just before a process crash, that uncommitted batch can incur another API call.
+Valid model replies are saved to the workspace cache before campaign row updates commit. Missing or malformed replies retry the unresolved inputs. A Groq rate limit schedules a retry, and a campaign token budget pauses the campaign when its next planned request exceeds the allowance. Change the budget on the Prompts tab to resume. Overview distinguishes provider-reported usage, reasoning tokens and estimated usage for calls without a complete usage report. Campaign viewing and export consume zero model tokens.
+
+See [optimization results and reproduction steps](docs/token-optimization.md) for baseline comparisons, migration details, and the limits of offline validation.
 
 ## Evaluation checks
 

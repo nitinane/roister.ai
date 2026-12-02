@@ -11,7 +11,7 @@
     "prestart": "npm run db:init",
     "start": "node --env-file-if-exists=.env server.ts",
     "dev": "npm run build && npm start",
-    "test": "node --test pipeline.test.ts"
+    "test": "node --test \"*.test.ts\""
   },
   "dependencies": {
     "@vercel/queue": "^0.11.1",

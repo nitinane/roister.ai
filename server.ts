@@ -9,12 +9,13 @@ import { PDFParse } from 'pdf-parse'
 import pg from 'pg'
 import { readCsv, preprocess } from './pipeline.ts'
 import { runWorker } from './worker.ts'
-import { pool } from './database.ts'
+import { pool, usagePool } from './database.ts'
+import { campaignUsage, parseTokenBudget } from './usage.ts'
 import { send } from '@vercel/queue'
 import { addChunkRoutes, readChunkedFiles, type ImportFile } from './uploads.ts'
 
 const app = express()
-const worker = process.env.VERCEL ? null : runWorker(pool)
+const worker = process.env.VERCEL ? null : runWorker(pool,usagePool)
 async function wake(id: string) {
   if (worker) return worker.wake()
   try { await send('qualification', {id}) }
@@ -22,7 +23,7 @@ async function wake(id: string) {
     await pool.query("UPDATE campaigns SET resume_stage=status,status='failed',error='Queue unavailable. Retry processing.' WHERE id=$1 AND status IN ('preparing','company','title','finalizing')",[id])
   }
 }
-const upload = multer({ dest: tmpdir(), limits: { files: 2, fields: 1, parts: 4, fieldSize: 512, fileSize: 160 * 1024 ** 2 } })
+const upload = multer({ dest: tmpdir(), limits: { files: 2, fields: 2, parts: 5, fieldSize: 512, fileSize: 160 * 1024 ** 2 } })
 const bad = (message: string, status = 400) => Object.assign(new Error(message), { status })
 app.disable('x-powered-by')
 app.use('/api', (req, res, next) => {
@@ -48,6 +49,7 @@ app.post('/api/campaigns', upload.fields([{name:'csv',maxCount:1},{name:'pdf',ma
   const csv = files.csv?.[0], pdf = files.pdf?.[0]
   try {
     const name = String(req.body.name || '').trim()
+    const tokenBudget = parseTokenBudget(req.body.token_budget)
     if (!name || name.length > 120 || !csv || !pdf) throw bad('Enter a campaign name (1–120 characters) and choose both files.')
     if (pdf.size > 8 * 1024 ** 2) throw bad('The ICP must be at most 8 MB.')
     let icp: string
@@ -60,8 +62,8 @@ app.post('/api/campaigns', upload.fields([{name:'csv',maxCount:1},{name:'pdf',ma
     const client = await pool.connect()
     try {
       await client.query('BEGIN')
-      const { rows: [campaign] } = await client.query(`INSERT INTO campaigns(owner,name,csv_name,pdf_name,icp_text)
-        VALUES ($1,$2,$3,$4,$5) RETURNING id`, [res.locals.owner,name,csv.originalname,pdf.originalname,icp])
+      const { rows: [campaign] } = await client.query(`INSERT INTO campaigns(owner,name,csv_name,pdf_name,icp_text,token_budget)
+        VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, [res.locals.owner,name,csv.originalname,pdf.originalname,icp,tokenBudget])
       const seen = new Set<string>()
       let headers: string[] = [], count = 0
       const batch: object[] = []
@@ -97,7 +99,7 @@ app.post('/api/campaigns', upload.fields([{name:'csv',maxCount:1},{name:'pdf',ma
 
 app.use('/api/campaigns/:id', async (req,res,next) => {
   if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(req.params.id)) throw bad('Campaign not found.',404)
-  const result = await pool.query(`SELECT id,name,status,created_at,company_prompt,title_prompt,csv_name,pdf_name,error,resume_stage,retry_at,headers
+  const result = await pool.query(`SELECT id,name,status,created_at,company_prompt,title_prompt,csv_name,pdf_name,error,resume_stage,retry_at,headers,token_budget
     FROM campaigns WHERE id=$1 AND owner=$2`, [req.params.id,res.locals.owner])
   if (!result.rowCount) throw bad('Campaign not found.',404)
   res.locals.campaign = result.rows[0]
@@ -120,17 +122,18 @@ app.get('/api/campaigns/:id', async (_req,res) => {
       count(*) FILTER (WHERE stage='title')::int titles_scored FROM fit_cache WHERE campaign_id=$1`, [c.id])
     Object.assign(counts, scored.rows[0])
   }
-  res.json({...c,counts})
+  res.json({...c,counts,usage:await campaignUsage(pool,c.id,res.locals.owner)})
 })
 app.post('/api/campaigns/:id/start', async (req,res) => {
   const c = res.locals.campaign
+  const tokenBudget = parseTokenBudget(req.body?.token_budget === undefined ? c.token_budget : req.body.token_budget)
   let result
   if (c.status === 'failed' || c.status === 'paused') {
-    result = await pool.query("UPDATE campaigns SET status=resume_stage,error='' WHERE id=$1 AND status IN ('failed','paused') AND resume_stage IS NOT NULL",[c.id])
+    result = await pool.query("UPDATE campaigns SET status=resume_stage,error='',token_budget=$2 WHERE id=$1 AND status IN ('failed','paused') AND resume_stage IS NOT NULL",[c.id,tokenBudget])
   } else {
     const {company_prompt: company, title_prompt: title} = req.body || {}
     if (![company,title].every(s=>typeof s==='string' && s.trim() && s.length<=30000)) throw bad('Both prompts must contain 1–30,000 characters.')
-    result = await pool.query("UPDATE campaigns SET status='company',company_prompt=$2,title_prompt=$3 WHERE id=$1 AND status='review'",[c.id,company.trim(),title.trim()])
+    result = await pool.query("UPDATE campaigns SET status='company',company_prompt=$2,title_prompt=$3,token_budget=$4 WHERE id=$1 AND status='review'",[c.id,company.trim(),title.trim(),tokenBudget])
   }
   if (!result.rowCount) throw bad('Campaign stage changed. Refresh to see its progress.',409)
   await wake(c.id)

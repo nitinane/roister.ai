@@ -23,6 +23,46 @@ create table if not exists model_cache (
   primary key (owner, digest)
 );
 alter table campaigns add column if not exists retry_at timestamptz;
+alter table campaigns add column if not exists rules jsonb;
+alter table campaigns add column if not exists token_budget integer check(token_budget >= 0);
+
+-- Metering commits independently while the scoring transaction locks campaigns.
+-- Avoid a foreign key to that locked row on the dispatch path.
+create table if not exists campaign_token_balance (
+  campaign_id uuid primary key,
+  accounted bigint not null check(accounted >= 0)
+);
+create table if not exists model_requests (
+  id uuid primary key default gen_random_uuid(),
+  campaign_id uuid not null,
+  owner text not null,
+  stage text not null,
+  model text not null,
+  started_at timestamptz not null default now(),
+  outcome text not null default 'reserved',
+  estimated_input integer not null,
+  reserved_output integer not null,
+  input_tokens bigint,
+  output_tokens bigint,
+  total_tokens bigint,
+  reasoning_tokens bigint,
+  accounted bigint not null,
+  retry boolean not null,
+  latency_ms integer
+);
+create index if not exists model_requests_campaign on model_requests(owner, campaign_id, stage, model);
+create table if not exists campaign_scoring_work (
+  campaign_id uuid not null references campaigns(id) on delete cascade,
+  stage text not null,
+  cache_hits bigint not null,
+  local_decisions bigint not null,
+  deduplicated_inputs bigint not null,
+  ai_evaluations bigint not null,
+  primary key(campaign_id,stage)
+);
+
+alter table campaign_scoring_work add column if not exists extracted_facts bigint not null default 0;
+alter table campaign_scoring_work add column if not exists semantic_fallback bigint not null default 0;
 
 create table if not exists upload_parts (
   owner text not null,

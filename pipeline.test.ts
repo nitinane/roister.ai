@@ -83,7 +83,7 @@ test("model decisions must form a complete mapping, independent of reply order",
       if (val === undefined) delete process.env[key]; else process.env[key] = val;
     }
   });
-  let response: unknown = {"1":"no_fit","0":"fit"};
+  let response: unknown = {d:["1|M","0|F|Director|Director"]};
   t.mock.method(globalThis,"fetch", async (url: string, init: RequestInit) => {
     assert.equal(url, "https://api.groq.com/openai/v1/chat/completions");
     const body = JSON.parse(String(init.body));
@@ -93,22 +93,23 @@ test("model decisions must form a complete mapping, independent of reply order",
       assert.equal(body.response_format.type, "json_schema");
       assert.equal(body.response_format.json_schema.strict, true);
       assert.ok(!JSON.parse(body.messages[1].content).profile.includes("Seller pitch for regression test"));
-    } else assert.deepEqual(body.response_format.json_schema.schema.required, ["0","1"]);
+    } else assert.deepEqual(body.response_format.json_schema.schema.required, ["d"]);
     return Response.json({choices:[{message:{content:JSON.stringify(response)}}]});
   });
   assert.deepEqual(await classify("Target directors", [{Title:"Director"},{Title:"Intern"}]), ["fit","no_fit"]);
-  response = {"0":"fit"};
+  response = {d:["0|F|Director|Director"]};
   await assert.rejects(() => classify("rule", [{},{}]), /Incomplete/);
   const profile = "Seller: Acme. Segment: Labs. Employees: 51-200. Location: Europe. Primary: Director. Negative signal: New platform.";
   const fields = {segment:["Labs"], business:[], headcount:["51-200"], geography:["Europe"], primary:["Director"], secondary:[],
-    requirements:[], disqualifiers:[], positive:[], negative:["New platform"]};
+    requirements:[], disqualifiers:[], positive:[], negative:["New platform"],
+    department:[], seniority:[], roleRequirements:[], roleExclusions:[]};
   response = fields;
   const prompts = await generatePrompts(profile);
   assert.match(prompts.company,/Required employee count: 51-200/);
   for (const count of [28,43,50,201,662]) assert.ok(outsideHeadcount(prompts.company,{"Company Size":String(count),"Company Employee Count":"51-200"}));
   for (const count of [51,124,200]) assert.equal(outsideHeadcount(prompts.company,{"Company Size":String(count)}),false);
   assert.equal(outsideHeadcount("Prefer large firms",{"Company Size":"3"}),false);
-  response = {"0":"market research", "1":"market research"};
+  response = {d:["0|F|market research","1|M"]};
   assert.deepEqual(await classify(prompts.company,[{industry:"market research"},{industry:"printing services"}],true),["fit","no_fit"]);
   assert.match(prompts.company,/Unfavorable signals: New platform/);
   assert.doesNotMatch(prompts.company,/Acme|Reject when/);

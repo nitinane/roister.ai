@@ -17,6 +17,12 @@ type Detail = Campaign & {
   pdf_name: string;
   error?: string;
   retry_at?: string;
+  token_budget: number|null;
+  usage: {
+    requests: {stage:string; model:string; requests:number; retries:number; input:string|null; output:string|null;
+      reported:string|null; reasoning:string|null; estimated:string; accounted:string; outstanding:number; mean_ms:string|null}[];
+    work: {stage:string; cache_hits:string; local_decisions:string; deduplicated_inputs:string; ai_evaluations:string}[];
+  };
   resume_stage?: string;
   counts: Record<string, number>;
 };
@@ -275,6 +281,13 @@ function Upload({
     </div>
   );
 }
+function BudgetField({value}:{value?:number|null}) {
+  const id = useId();
+  return <div><label htmlFor={id}>Campaign token budget</label>
+    <input id={id} name="token_budget" type="number" min="0" max="2147483647" step="1"
+      defaultValue={value ?? ""} placeholder="Unlimited" aria-describedby={id+"-hint"}/>
+    <small id={id+"-hint"}>Processing pauses when the next model request would exceed this allowance.</small></div>;
+}
 function Create() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -298,7 +311,7 @@ function Create() {
           }
         }
         options={method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
-          uploadId,name:body.get("name"),csv:{name:csv.name,size:csv.size},pdf:{name:pdf.name,size:pdf.size},
+          uploadId,name:body.get("name"),token_budget:body.get("token_budget"),csv:{name:csv.name,size:csv.size},pdf:{name:pdf.name,size:pdf.size},
         })};
       }
       const c = await request<{ id: string }>(base, options);
@@ -338,6 +351,7 @@ function Create() {
             accept=".pdf"
             hint="PDF (ICP / Targeting Definition · 8 MB)"
           />
+          <BudgetField />
           {error && <Problem message={error} />}
           <div className="actions">
             <a className="button" href="#campaigns">
@@ -423,6 +437,27 @@ function Progress({ c }: { c: Detail }) {
     </>
   );
 }
+function TokenUsage({c}:{c:Detail}) {
+  const {requests,work} = c.usage;
+  const value = (n:string|null) => n === null ? "—" : format(Number(n));
+  const accounted = requests.reduce((sum,r)=>sum+Number(r.accounted),0);
+  return <section className="card">
+    <h2>Model usage</h2>
+    <p>{format(accounted)} tokens accounted for{c.token_budget !== null && ` of ${format(c.token_budget)} budgeted`}.</p>
+    {requests.length ? <div className="table-frame"><table><thead><tr>
+      {["Stage / model","Requests","Retries","Reported input","Reported output","Reasoning¹","Reported total","Estimated or reserved","Mean latency"].map(h=><th key={h}>{h}</th>)}
+    </tr></thead><tbody>{requests.map(r=><tr key={r.stage+r.model}><td>{statusNames[r.stage] ?? r.stage}<br/><small>{r.model}</small></td>
+      <td>{r.requests}</td><td>{r.retries}</td><td>{value(r.input)}</td><td>{value(r.output)}</td><td>{value(r.reasoning)}</td>
+      <td>{value(r.reported)}</td><td>{value(r.estimated)}</td><td>{r.mean_ms===null?"—":value(r.mean_ms)+" ms"}</td></tr>)}</tbody></table>
+      <small>¹ Reasoning tokens are included in output. Estimates cover outstanding requests and requests with incomplete provider usage.</small>
+    </div> : <p>No requests recorded for this campaign.</p>}
+    {work.length>0 && <div className="table-frame"><table><thead><tr>
+      {["Stage","Cache hits","Local decisions","Duplicate inputs","AI decisions"].map(h=><th key={h}>{h}</th>)}
+    </tr></thead><tbody>{work.map(r=><tr key={r.stage}><td>{statusNames[r.stage] ?? r.stage}</td>
+      <td>{value(r.cache_hits)}</td><td>{value(r.local_decisions)}</td><td>{value(r.deduplicated_inputs)}</td><td>{value(r.ai_evaluations)}</td>
+    </tr>)}</tbody></table></div>}
+  </section>;
+}
 function Overview({ c }: { c: Detail }) {
   const n = c.counts;
   return (
@@ -468,13 +503,14 @@ function Prompts({ c, reload }: { c: Detail; reload: () => void }) {
   const editable = c.status === "review";
   async function start(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const tokenBudget = new FormData(e.currentTarget).get("token_budget");
     setBusy(true);
     setError("");
     try {
       await request(detailPath(c.id) + "/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ company_prompt: company, title_prompt: title }),
+        body: JSON.stringify({ company_prompt: company, title_prompt: title, token_budget:tokenBudget }),
       });
       location.hash = campaignLink(c.id);
       reload();
@@ -528,6 +564,9 @@ function Prompts({ c, reload }: { c: Detail; reload: () => void }) {
           </section>
         ))}
         {error && <Problem message={error} />}
+        {(editable || ["paused", "failed"].includes(c.status)) && (
+          <BudgetField value={c.token_budget} />
+        )}
         {(editable || ["paused", "failed"].includes(c.status)) && (
           <div className="actions">
             <button
@@ -807,6 +846,7 @@ function CampaignPage({ id, section }: { id: string; section: string }) {
         <>
           {c.retry_at && <p role="status">Provider rate limit reached. Processing will retry automatically at {new Date(c.retry_at).toLocaleTimeString()}. Your progress is saved.</p>}
           <Progress c={c} />
+          <TokenUsage c={c} />
           <div className="actions">
             <button onClick={pause} disabled={busy}>
               {busy ? "Pausing…" : "Pause processing"}
@@ -829,6 +869,7 @@ function CampaignPage({ id, section }: { id: string; section: string }) {
           {tab === "Overview" && (
             <>
               <Overview c={c} />
+              <TokenUsage c={c} />
               {["review", "paused", "failed"].includes(c.status) && (
                 <div className="actions">
                   <a className="primary" href={campaignLink(id, "Prompts")}>

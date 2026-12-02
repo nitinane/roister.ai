@@ -1,0 +1,29 @@
+id	company	domain	size	country	description	title	department	seniority	company_label	title_label	final_label
+01	Atlas Research	atlas.example	82	Canada	Publishes commissioned market research and consumer surveys.	Director of Sales	Sales	Director	fit	fit	fit
+02	Atlas Research	atlas.example	82	Canada	Publishes commissioned market research and consumer surveys.	Sales Director	Sales	Director	fit	fit	fit
+03	Atlas Research	atlas.example	82	Canada	Publishes commissioned market research and consumer surveys.	Sales Analyst	Sales	Analyst	fit	no_fit	no_fit
+04	Lumen Insights	lumen.example	51	France	Sells custom market sizing studies and interview research.	CMO	Marketing	C-level	fit	fit	fit
+05	Lumen Insights	lumen.example	51	France	Sells custom market sizing studies and interview research.	President and CMO	Marketing	C-level	fit	fit	fit
+06	North Survey	north.example	200	United States	Sells market research and brand tracking subscriptions.	VP of Strategy	Strategy	VP	fit	fit	fit
+07	North Survey	north.example	200	United States	Sells market research and brand tracking subscriptions.	Associate Director of Sales	Sales	Director	fit	no_fit	no_fit
+08	North Survey	north.example	200	United States	Sells market research and brand tracking subscriptions.	Director of Sales Operations	Operations	Director	fit	no_fit	no_fit
+09	Mica Analytics	mica.example	113	Germany	Provides custom competitive intelligence and market research for retailers.	Sales Manager	Sales	Manager	fit	fit	fit
+10	Mica Analytics	mica.example	113	Germany	Provides custom competitive intelligence and market research for retailers.	Assistant to the Sales Manager	Sales		fit	no_fit	no_fit
+11	Copper Research	copper.example	50	Canada	Sells primary market research.	Director of Sales	Sales	Director	no_fit	-	no_fit
+12	Gold Survey	gold.example	201	France	Sells primary market research.	Sales Manager	Sales	Manager	no_fit	-	no_fit
+13	Pacific Research	pacific.example	90	Japan	Sells primary market research.	CMO	Marketing	C-level	no_fit	-	no_fit
+14	Transit Fleet	transit.example	95	United States	Operates trucks and uses market research for fleet planning.	Sales Manager	Sales	Manager	no_fit	-	no_fit
+15	Study Toolkit	toolkit.example	110	Germany	Sells survey software only. Its customers conduct their own market research.	Sales Director	Sales	Director	no_fit	-	no_fit
+16	Bright Insights	bright.example	75	United Kingdom	Its advisory practice sells market-entry studies and competitor research.	Regional Sales Manager	Sales	Manager	fit	fit	fit
+17	Vista Data	vista.example	98	United States	Sells competing brands reports built from primary interviews and market analysis.	Strategy Intern	Strategy	Intern	fit	no_fit	no_fit
+18	Folder Reports	folder.example	121	Netherlands	Resells third-party studies and provides commissioned market sizing to clients.	Vice President of Strategy	Strategy	VP	fit	fit	fit
+19	Proof Advisory	proof.example	70	Ireland	Provides sales coaching only. It cites public market reports in its marketing.	Director of Sales	Sales	Director	no_fit	-	no_fit
+20	Modal Research	modal.example	81	Spain	Conducts published market intelligence studies for paying clients.	Director of Strategic Partnerships	Strategy	Director	fit	no_fit	no_fit
+21	Bluewire Research	bluewire.example	71	Canada	Conducts commissioned consumer and market research.	Marketing Manager	Marketing	Manager	fit	no_fit	no_fit
+22	Harbor Research	harbor.example	129	France	Sells market studies and competitor analysis.	Director of Sales	Sales	Director	fit	fit	fit
+23	Vector Partners	vector.example	122	United States	Builds operational dashboards for retailers. It explicitly does not offer market research.	Sales Director	Sales	Director	no_fit	-	no_fit
+24	Media Panel	panel.example	60	Germany	Sells retail market research and customer survey services.	VP Strategy and Operations	Strategy	VP	fit	fit	fit
+25	Atlas Research	atlas.example	82	Canada	Publishes commissioned market research and consumer surveys.	Director of Strategy	Strategy	Director	fit	no_fit	no_fit
+26	Atlas Research	atlas.example	82	Canada	Publishes commissioned market research and consumer surveys.	Head of Sales	Sales	Director	fit	fit	fit
+27	North Survey	north.example	200	United States	Sells market research and brand tracking subscriptions.	VP of Partnerships and Sales	Partnerships	VP	fit	no_fit	no_fit
+28	Harbor Research	harbor.example	129	France	Sells market studies and competitor analysis.	President and CMO	Finance	Director	fit	fit	fit
