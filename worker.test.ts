@@ -24,7 +24,7 @@ test("concurrent workspace reuse, isolation and partial checkpoints across a rat
     await new Promise(resolve=>setTimeout(resolve,20));
     if (requests === 4) return new Response(null,{status:429,headers:{"Retry-After":"120"}});
     return Response.json({choices:[{message:{content:JSON.stringify({
-      d:(requests === 3 ? rows.slice(0,1) : rows).map(([id]:[number]) => id+"|F|market research"),
+      d:(requests === 3 ? rows.slice(0,1) : rows).map(([id]:[number]) => ({i:id,a:[{c:0,s:"S"}]})),
     })}}]});
   });
   async function create(owner:string, names:string[]) {
@@ -32,7 +32,7 @@ test("concurrent workspace reuse, isolation and partial checkpoints across a rat
       [owner,"Require a market research company."]);
     for (const [i,name] of names.entries()) {
       await pool.query("insert into leads(campaign_id,line,original) values ($1,$2,$3)",[id,i+1,
-        {"Company Name":name,"Company Website":"https://www.example.com/team","Company Industry":"market research"}]);
+        {"Company Name":name,"Company Website":"https://www.example.com/team","Company Industry":"market research "+name}]);
     }
     return id as string;
   }
@@ -57,7 +57,7 @@ test("concurrent workspace reuse, isolation and partial checkpoints across a rat
     await tick(c);
     assert.deepEqual(await statuses(),["company_pass","company_pass"]);
     assert.equal(sent[4].length,1);
-    assert.ok(sent[4][0].includes("Second"));
+    assert.ok(sent[4][0].includes("market research Second"));
     const budgeted = await create("a",["New company"]);
     await pool.query("update campaigns set token_budget=0 where id=$1",[budgeted]);
     await tick(budgeted);

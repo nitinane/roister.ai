@@ -69,8 +69,10 @@ test("clean export updates related columns while preserving the uploaded row", (
 });
 
 test("only company attributes and role evidence reach classification", () => {
-  const row = {Email:"person@example.com", "Full Name":"Example Person", "Company Name":"Acme", Title:"CTO"};
-  assert.deepEqual(companyEvidence(row), {"Company Name":"Acme"});
+  const description = "Background sentence. ".repeat(100)+"Operates water treatment plants.";
+  const row = {Email:"person@example.com", "Full Name":"Example Person", "Company Name":"Acme",
+    "Company Description":description, Title:"CTO"};
+  assert.deepEqual(companyEvidence(row), {"Company Name":"Acme","Company Description":description});
   assert.deepEqual(titleEvidence(row), {Title:"CTO"});
 });
 
@@ -111,7 +113,7 @@ test("model decisions must form a complete mapping, independent of reply order",
   for (const count of [28,43,50,201,662]) assert.ok(outsideHeadcount(prompts.company,{"Company Size":String(count),"Company Employee Count":"51-200"}));
   for (const count of [51,124,200]) assert.equal(outsideHeadcount(prompts.company,{"Company Size":String(count)}),false);
   assert.equal(outsideHeadcount("Prefer large firms",{"Company Size":"3"}),false);
-  response = {d:["0|F|market research","1|M"]};
+  response = {d:[{i:0,a:[{c:0,s:"S"}]},{i:1,a:[{c:0,s:"C"}]}]};
   assert.deepEqual(await classify(prompts.company,[{industry:"market research"},{industry:"printing services"}],true),["fit","no_fit"]);
   assert.match(prompts.company,/Unfavorable signals: New platform/);
   assert.doesNotMatch(prompts.company,/Acme|Reject when/);

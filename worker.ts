@@ -2,7 +2,8 @@ import type {Pool, PoolClient} from "pg";
 import {batchLimit, classify, cleanRow, companyEvidence, generatePrompts, outsideHeadcount, postCheck, ProviderRateLimit, titleEvidence} from "./pipeline.ts";
 import type {LeadRow, Verdict} from "./pipeline.ts";
 import {cacheKey, canonicalEvidence, companyHost, lockCacheKeys} from "./scoring-cache.ts";
-import {evaluateRules, extractedTitleDecision, needsTitleExtraction, structuredTitle, unresolvedPrompt, type Rules} from "./rules.ts";
+import {authoritativeCompanyChecks, authoritativeCompanyMismatch, companyEvidenceForReview, firmographicDecision, evaluateRules,
+  projectTitle, extractedTitleDecision, needsTitleExtraction, semanticCompanyChecks, structuredTitle, unresolvedPrompt, type Rules} from "./rules.ts";
 import {BudgetExhausted, recordWork, withCampaignUsage} from "./usage.ts";
 
 type Stage = "preparing" | "company" | "title" | "finalizing";
@@ -15,15 +16,18 @@ type Result = {group:Group; verdict:Verdict};
 async function score(db:PoolClient, meteringPool:Pool, campaign:Campaign, rows:Source[]) {
   const stage = campaign.status === "company" ? "company" : "title";
   const company = stage === "company";
-  const prompt = company ? campaign.company_prompt : campaign.title_prompt;
+  const projection:ReturnType<typeof projectTitle> = company ? {prompt:campaign.company_prompt,rules:campaign.rules} : projectTitle(campaign.rules,campaign.title_prompt);
+  const {prompt,rules} = projection;
   const generated = campaign.rules?.version === 1 && !campaign.rules.sourceOnly && campaign.rules[stage] === prompt;
-  const titleRules = company ? null : structuredTitle(campaign.rules,prompt);
+  const titleRules = company ? null : structuredTitle(rules,prompt);
+  const companyChecks = company ? authoritativeCompanyChecks(campaign.rules,prompt) : null;
+  const semanticChecks = company ? semanticCompanyChecks(campaign.rules,prompt) : undefined;
   const groups = new Map<string,Group>();
   for (const row of rows) {
     const item = company ? companyEvidence(row.original) : titleEvidence(row.original);
     const website = row.original["Company Website"];
     if (company && website) item["Company Domain"] = companyHost(website);
-    const digest = cacheKey(campaign.owner,stage,prompt,company ? [generated,canonicalEvidence(item,generated)] :
+    const digest = cacheKey(campaign.owner,stage,prompt,company ? [generated,semanticChecks ?? null,canonicalEvidence(item,generated)] :
       [generated,titleRules?.criteria ?? null,titleRules?.titlePolicy ?? null,canonicalEvidence(item,generated)]);
     const group = groups.get(digest);
     if (group) group.lines.push(row.line);
@@ -74,16 +78,18 @@ async function score(db:PoolClient, meteringPool:Pool, campaign:Campaign, rows:S
     await db.query("SAVEPOINT batch");
   }
   for (const group of groups.values()) {
-    const decision = company && !campaign.rules && outsideHeadcount(prompt,group.item)
-      ? "REJECT" : evaluateRules(campaign.rules,stage,prompt,group.item);
-    if (!company && decision === "REJECT") {
+    if (projection.uncertain) { undecidable.push(group); continue; }
+    const decision = company && (authoritativeCompanyMismatch(companyChecks,group.item) ||
+      !campaign.rules && outsideHeadcount(prompt,group.item))
+      ? "REJECT" : evaluateRules(rules,stage,prompt,group.item);
+    if (decision === "REJECT") {
       local.push({group,verdict:"no_fit"});
       continue;
     }
     const hit = known.get(group.digest);
     if (hit) { hits.push({group,verdict:hit}); continue; }
     if (decision === "UNCERTAIN") {
-      if (titleRules && !needsTitleExtraction(group.item)) undecidable.push(group);
+      if (semanticChecks?.structuredOnly || (titleRules && !needsTitleExtraction(group.item))) undecidable.push(group);
       else unresolved.push(group);
     }
     else local.push({group,verdict:decision === "PASS" ? "fit" : "no_fit"});
@@ -94,10 +100,20 @@ async function score(db:PoolClient, meteringPool:Pool, campaign:Campaign, rows:S
   if (unresolved.length) {
     const items = unresolved.map(group=>group.item);
     const rubric = unresolvedPrompt(campaign.rules,stage,prompt,items);
+    const unknownCompanies:Group[] = [];
     await classify(rubric,items,company, async accepted => {
       await checkpoint(accepted.map(({index,verdict})=>({group:unresolved[index],verdict})),"aiEvaluations");
     },titleRules ? (item,spans)=>extractedTitleDecision(titleRules,item,spans) : undefined,
-    indices=>checkpointUncertain(indices.map(index=>unresolved[index])));
+    async indices=>{
+      const groups=indices.map(index=>unresolved[index]);
+      if (company) unknownCompanies.push(...groups);
+      else await checkpointUncertain(groups);
+    },semanticChecks);
+    const evidenceReady = unknownCompanies.filter(group=>firmographicDecision(semanticChecks,group.item)==="PASS" && companyEvidenceForReview(group.item)).length;
+    if (unknownCompanies.length===unresolved.length && evidenceReady>1) {
+      throw new Error("The company scorer returned insufficient evidence for every submitted company, including rows with descriptions, locations and headcounts. Saved decisions are retained. Retry processing to review the remaining batch.");
+    }
+    await checkpointUncertain(unknownCompanies);
   }
 }
 
@@ -152,6 +168,18 @@ async function advance(db: PoolClient, meteringPool:Pool, job: Campaign) {
   } else {
     await score(db, meteringPool, job, batch.rows);
   }
+}
+
+export async function retryTitleEvidence(db:Pick<Pool,"query">, id:string) {
+  const result=await db.query(`with restarted as (
+    update campaigns set status='title',error='',resume_stage=null,retry_at=null
+    where id=$1 and status='complete' and exists (
+      select 1 from leads where campaign_id=$1 and company_fit='fit' and status='title_uncertain')
+    returning id
+  )
+  update leads set status='company_pass' from restarted
+  where leads.campaign_id=restarted.id and company_fit='fit' and status='title_uncertain'`,[id]);
+  return result.rowCount;
 }
 
 // Each transaction covers one bounded batch. A dropped connection releases its

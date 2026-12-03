@@ -65,7 +65,9 @@ async function measure(old:boolean,company:boolean,size:number,inject:boolean) {
     const answered=inject && calls===1 ? rows.slice(0,-1):rows;
     const decisions=answered.map(({id,attributes})=>({id,proof:mockEvidence(attributes,company),title:attributes.Title}));
     const result=old ? Object.fromEntries(decisions.map(({id,proof})=>[id,company?proof:proof||"no_fit"]))
-      : {d:decisions.map(({id,proof,title})=>id+"|"+(proof?(company?"F|"+proof:"F|"+title+"|"+title):"M"))};
+      : {d:decisions.map(({id,proof,title})=>company
+        ? {i:id,a:[{c:0,s:proof?"S":"C",e:[data.columns.indexOf("Company Description")]}]}
+        : id+"|"+(proof?"F|"+title+"|"+title:"M"))};
     const content=JSON.stringify(result);
     output+=estimateTokens(content);
     await new Promise(resolve=>setTimeout(resolve,2)); // fixed mock round-trip, same for both protocols

@@ -8,7 +8,7 @@ import { once } from 'node:events'
 import { PDFParse } from 'pdf-parse'
 import pg from 'pg'
 import { readCsv, preprocess } from './pipeline.ts'
-import { runWorker } from './worker.ts'
+import { retryTitleEvidence, runWorker } from './worker.ts'
 import { pool, usagePool } from './database.ts'
 import { campaignUsage, parseTokenBudget } from './usage.ts'
 import { send } from '@vercel/queue'
@@ -145,8 +145,28 @@ app.post('/api/campaigns/:id/pause', async (_req,res) => {
   if (!result.rowCount) throw bad('This campaign is no longer processing.',409)
   res.json({id})
 })
+app.post('/api/campaigns/:id/retry-company', async (_req,res) => {
+  const {id} = res.locals.campaign
+  const result = await pool.query(`with restarted as (
+    update campaigns set status='company',error='',resume_stage=null,retry_at=null
+    where id=$1 and status='complete'
+      and exists (select 1 from leads where campaign_id=$1 and status='company_uncertain')
+    returning id
+  )
+  update leads set status='pending' from restarted
+  where leads.campaign_id=restarted.id and leads.status='company_uncertain'`,[id])
+  if (!result.rowCount) throw bad('No completed company-evidence rows are available to retry.',409)
+  await wake(id)
+  res.json({id})
+})
+app.post('/api/campaigns/:id/retry-title', async (_req,res) => {
+  const {id} = res.locals.campaign
+  if (!await retryTitleEvidence(pool,id)) throw bad('No completed title-evidence rows are available to retry.',409)
+  await wake(id)
+  res.json({id})
+})
 app.get('/api/campaigns/:id/leads', async (req,res) => {
-  const id = res.locals.campaign.id, status = String(req.query.status || '')
+  const campaign = res.locals.campaign, id = campaign.id, status = String(req.query.status || '')
   const page = Math.max(1, Math.min(100000, parseInt(String(req.query.page)) || 1))
   const companyFit = String(req.query.company_fit || ''), titleFit = String(req.query.title_fit || '')
   if (![companyFit,titleFit].every(value => ['', 'fit', 'no_fit', 'unscored'].includes(value))) throw bad('Invalid fit filter.')
@@ -156,7 +176,12 @@ app.get('/api/campaigns/:id/leads', async (req,res) => {
   const filters = [id,status,companyFit,titleFit]
   const {rows} = await pool.query(`SELECT line,email,first_name,company,title,company_fit,title_fit,status,parse_message FROM leads ${where} ORDER BY line LIMIT 50 OFFSET $5`,[...filters,(page-1)*50])
   const total = await pool.query('SELECT count(*)::int n FROM leads '+where,filters)
-  res.json({rows,total:total.rows[0].n})
+  const unscored = (stage:'company'|'title', needsScoring:boolean) => !needsScoring ? 'not_evaluated'
+    : campaign.status==='failed' && campaign.resume_stage===stage ? 'processing_error' : 'pending'
+  res.json({rows:rows.map(row=>({...row,
+    company_state:row.company_fit ?? (row.status==='company_uncertain'?'insufficient_evidence':unscored('company',row.status==='pending')),
+    title_state:row.title_fit ?? (row.status==='title_uncertain'?'insufficient_evidence':unscored('title',row.status==='company_pass')),
+  })),total:total.rows[0].n})
 })
 app.get('/api/campaigns/:id/export', async (req,res) => {
   const c = res.locals.campaign

@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {criteria, evaluateRules, extractedTitleDecision, structuredTitle, unresolvedPrompt, type Criteria, type Rules} from "./rules.ts";
+import {projectTitle, authoritativeCompanyChecks, authoritativeCompanyMismatch, criteria, evaluateRules, extractedTitleDecision, structuredTitle, semanticCompanyChecks, unresolvedPrompt, type Criteria, type Rules} from "./rules.ts";
+import {companyBatch} from "./model.ts";
 import {cacheKey} from "./scoring-cache.ts";
 
 const empty = Object.fromEntries(Object.keys(criteria).map(k => [k, [] as string[]])) as Criteria;
@@ -125,20 +126,136 @@ test("only shared, resolved criteria are removed from the semantic batch prompt"
   r.company = ["Target segment: Market research",size,place].join("\n");
   const row = {"Company Size":"80","Company Country":"Germany"};
   assert.equal(unresolvedPrompt(r,"company",r.company,[row]),"Target segment: Market research");
-  assert.equal(unresolvedPrompt(r,"company",r.company,[row,{"Company Size":"80"}]),"Target segment: Market research\n"+place);
+  assert.equal(unresolvedPrompt(r,"company",r.company,[row,{"Company Size":"80"}]),"Target segment: Market research");
   const edited = r.company + "\nUnless the country is excluded.";
   assert.equal(unresolvedPrompt(r,"company",edited,[row]),edited);
 });
 
-test("new prompt and title policies miss old keys while company keys remain reusable", () => {
+test("company and preparation retain verified namespaces while title-v5 misses stale title decisions", () => {
   const url = (process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
   const model = process.env.LLM_MODEL || "openai/gpt-oss-20b";
   const reasoning = url === "https://api.groq.com/openai/v1" && ["openai/gpt-oss-20b","openai/gpt-oss-120b"].includes(model)
     ? "low" : "default";
   const legacy = (stage:string,version="qualification-v2") => createHash("sha256").update(JSON.stringify([version,"owner",stage,url,
     model,reasoning,process.env.MODEL_MAX_OUTPUT_TOKENS || "8192","rubric",["evidence"]])).digest("hex");
-  assert.equal(cacheKey("owner","company","rubric",["evidence"]),legacy("company"));
+  assert.notEqual(cacheKey("owner","company","rubric",["evidence"]),legacy("company"));
+  assert.notEqual(cacheKey("owner","company","rubric",["evidence"]),legacy("company","company-v4"));
+  assert.notEqual(cacheKey("owner","company","rubric",["evidence"]),legacy("company","company-v5"));
+  assert.notEqual(cacheKey("owner","company","rubric",["evidence"]),legacy("company","company-v7"));
+  assert.equal(cacheKey("owner","company","rubric",["evidence"]),legacy("company","company-v8"));
+  assert.notEqual(cacheKey("owner","company","rubric",["evidence"]),legacy("company","company-v6"));
   assert.notEqual(cacheKey("owner","preparing","rubric",["evidence"]),legacy("preparing"));
-  assert.notEqual(cacheKey("owner","preparing","rubric",["evidence"]),legacy("preparing","prompts-v3"));
-  assert.notEqual(cacheKey("owner","title","rubric",["evidence"]),legacy("title"));
+  assert.equal(cacheKey("owner","preparing","rubric",["evidence"]),legacy("preparing","prompts-v4"));
+  assert.equal(cacheKey("owner","title","rubric",["evidence"]),legacy("title","title-v5"));
+  assert.notEqual(cacheKey("owner","title","rubric",["evidence"]),legacy("title","title-v4"));
+});
+
+test("full-source company checks reject explicit boundaries without bypassing business requirements or exceptions",()=>{
+  const source = (requirement:string)=>"Review company eligibility.\n\nAuthoritative ICP source\nCompany requirements (all mandatory)\n"+
+    "Sell subscription-based software to businesses. Company headquarters must be in the United States or Canada. "+requirement+
+    "\nContact requirements\nDirector of Sales.";
+  const size=(n:string)=>({"Company Employee Count":n,"Company Country":"Canada"});
+  const checks=(prompt:string)=>authoritativeCompanyChecks({...make({}),sourceOnly:true,company:prompt},prompt);
+  const inclusive=checks(source("Employee count must be between 50 and 500 inclusive."));
+  assert.equal(authoritativeCompanyMismatch(inclusive,size("50")),false);
+  assert.equal(authoritativeCompanyMismatch(inclusive,size("501")),true);
+  assert.equal(authoritativeCompanyMismatch(inclusive,size("")),false);
+  assert.equal(authoritativeCompanyMismatch(inclusive,{"Company Country":"India"}),true);
+  assert.equal(authoritativeCompanyMismatch(inclusive,{"Company Description":"Operates stores; does not sell software"}),true);
+  assert.equal(authoritativeCompanyMismatch(inclusive,{"Company Description":"A partner does not sell software"}),false);
+  const exclusive=checks(source("Employee count must be between 50 and 500 exclusive."));
+  assert.equal(authoritativeCompanyMismatch(exclusive,size("50")),true);
+  assert.equal(authoritativeCompanyMismatch(exclusive,size("499")),false);
+  assert.equal(checks(source("Employee count must be between 50 and 500 inclusive. Exceptions apply to nonprofits.")),null);
+  assert.equal(evaluateRules({...make({}),sourceOnly:true},"company","Approved company criteria",size("200")),"UNCERTAIN");
+});
+
+test("company projection preserves a compound alternative, exceptions and custom obligations",()=>{
+  const alternatives="Employee count must be between 100 and 200 inclusive or the company must operate two municipal plants.";
+  const obligation="Sell services to utilities AND (hold an active concession OR manage plant operations).";
+  const prompt="Review company eligibility.\n\nAuthoritative ICP source\nCompany requirements (all mandatory)\n"+
+    alternatives+" "+obligation+" Company headquarters must be in Canada.\nContact requirements\nDirector.";
+  const rules={...make({}),sourceOnly:true as const,company:prompt};
+  const projected=unresolvedPrompt(rules,"company",prompt,[{}]);
+  assert.ok(projected.includes(alternatives) && projected.includes(obligation));
+  assert.ok(!projected.includes("headquarters must be"));
+  const except=prompt.replace("Canada.","Canada unless the operator holds an exemption.");
+  const conditional=unresolvedPrompt({...rules,company:except},"company",except,[{}]);
+  assert.ok(conditional.includes(alternatives) && conditional.includes(obligation));
+  assert.match(conditional,/headquarters must be in Canada unless the operator holds an exemption/);
+  const compound=make({headcount:["100-200"],requirements:["Either meet the size requirement or hold a concession"]});
+  assert.equal(evaluateRules(compound,"company",compound.company,{"Company Size":"5"}),"UNCERTAIN");
+});
+
+test("source-only company dispatch routes the lead join and title rules to their owners",()=>{
+  const prompt="Company review.\n\nAuthoritative ICP source\nCompany criteria (all mandatory)\n"+
+    "Employee count must be between 10 and 60 inclusive. Company headquarters must be in Canada. "+
+    "Operate a laboratory and (test products or certify equipment). Exclude resellers.\n"+
+    "Buyer criteria\nDirector of Sales.\nEvidence policy\nUse recorded evidence. "+
+    "Accept a lead only if contact and company criteria are met. Require documented accreditation.";
+  const rules={...make({}),sourceOnly:true as const,company:prompt,title:prompt};
+  const items=[
+    {"Company Description":"Accredited testing laboratory","Company Employee Count":"20","Company Country":"Canada"},
+    {"Company Description":"Accredited testing laboratory","Company Employee Count":"","Company Country":"Canada"},
+    {"Company Description":"Accredited testing laboratory","Company Employee Count":"","Company Country":"France"},
+  ];
+  const scoped=unresolvedPrompt(rules,"company",prompt,items);
+  const batch=companyBatch(scoped,items,semanticCompanyChecks(rules,prompt));
+  assert.doesNotMatch(scoped,/employee count|headquarters|Director of Sales|contact and company/i);
+  assert.match(scoped,/Operate a laboratory and \(test products or certify equipment\). Exclude resellers/);
+  assert.match(scoped,/Use recorded evidence\. Require documented accreditation/);
+  assert.equal(projectTitle(rules,prompt).uncertain,true); // Uncertified employer clause
+  assert.deepEqual(batch.payload().columns,["id","Company Description"]);
+  assert.deepEqual([...batch.validate({d:items.map((_,i)=>({i,a:[{c:0,s:"S"}]}))},assert.fail).values()],
+    ["fit","unknown","no_fit"]);
+  const mixed=prompt.replace("Director of Sales.","Director of Sales. Operators must hold a permit.");
+  assert.match(unresolvedPrompt({...rules,company:mixed},"company",mixed,items),/Operators must hold a permit/);
+});
+
+test("compound alternatives keep the fields required to assess the whole company clause",()=>{
+  const clause="Either have 100 employees and headquarters in Canada or operate a licensed laboratory.";
+  const prompt="Review company eligibility.\n\nAuthoritative ICP source\nCompany criteria (all mandatory)\n"+
+    clause+"\nContact requirements\nSales Manager.";
+  const rules={...make({}),sourceOnly:true as const,company:prompt};
+  const items=[{"Company Employee Count":"80","Company Country":"France","Company Description":"Licensed laboratory"}];
+  const scoped=unresolvedPrompt(rules,"company",prompt,items);
+  const batch=companyBatch(scoped,items,semanticCompanyChecks(rules,prompt));
+  assert.ok(scoped.includes(clause));
+  assert.deepEqual(batch.payload().columns,["id","Company Employee Count","Company Country","Company Description"]);
+  assert.deepEqual(batch.payload().rows,[[0,"80","France","Licensed laboratory"]]);
+  assert.equal(batch.validate({d:[{i:0,a:[{c:0,s:"S",e:[3]}]}]},assert.fail).get(0),"fit");
+});
+
+test("projected title rules preserve minimum authority, exclusions, compound exceptions and evidence obligations",()=>{
+  const source="Title review.\n\nAuthoritative ICP source\nCompany criteria (all mandatory)\n"+
+    "Employee count must be between 15 and 700 inclusive.\nBuyer criteria (any one eligible role)\n"+
+    "Finance Manager or higher OR VP of Strategy. Regional scope modifiers are allowed. Exclude deputy roles. "+
+    "Marketing roles do not qualify unless a separate explicitly eligible role is established.\nEvidence policy\n"+
+    "Use only the supplied lead data. Approve a lead only if contact and company criteria are met.";
+  const project=(prompt:string)=>projectTitle({...make({}),sourceOnly:true,title:prompt},prompt);
+  const result=project(source);
+  assert.doesNotMatch(result.prompt,/employee count|company criteria|authoritative ICP/i);
+  assert.match(result.prompt,/unless a separate explicitly eligible role/);
+  const decision=(Title:string)=>evaluateRules(result.rules,"title",result.prompt,{Title});
+  assert.equal(decision("Regional Finance Director"),"PASS");
+  assert.equal(decision("Global Finance Director"),"REJECT");
+  assert.equal(decision("Deputy Finance Director"),"REJECT");
+  assert.equal(decision("Deputy Finance Director and VP of Strategy"),"PASS");
+  assert.equal(decision("VP of Marketing and VP of Strategy"),"PASS");
+  assert.equal(decision(""),"UNCERTAIN");
+  const custom=project(source+" Require the Department to confirm fiduciary oversight.");
+  assert.equal(custom.rules,null);
+  assert.ok(!custom.uncertain);
+  assert.match(custom.prompt,/Require the Department to confirm fiduciary oversight/);
+  for (const mixed of [source+" Except when the employer has public ownership.",
+    source.replace("700 inclusive.","700 inclusive unless the contact owns a controlling stake.")]) {
+    const projection=project(mixed);
+    assert.equal(projection.uncertain,true);
+    assert.equal(projection.prompt,mixed);
+  }
+  const structured=make({headcount:["15-700"],primary:["Finance Manager or higher"]});
+  assert.equal(evaluateRules(structured,"company",structured.company,{"Company Employee Count":"100"}),"PASS");
+  assert.equal(evaluateRules(structured,"title",structured.title,{Title:"Finance Director"}),"PASS");
+  assert.equal(evaluateRules(structured,"company",structured.company,{}),"UNCERTAIN");
+  assert.equal(evaluateRules(structured,"title",structured.title,{}),"UNCERTAIN");
 });

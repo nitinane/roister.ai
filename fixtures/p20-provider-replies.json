@@ -1,0 +1,168 @@
+[
+  {
+    "segment": [
+      "B2B SaaS subscription-based software"
+    ],
+    "business": [
+      "Sell subscription-based software to businesses"
+    ],
+    "headcount": [
+      "between 50 and 500 inclusive"
+    ],
+    "geography": [
+      "United States or Canada"
+    ],
+    "requirements": [
+      "Exclude retailers",
+      "Exclude consultancies",
+      "Exclude consumer-only software businesses"
+    ],
+    "disqualifiers": [
+      "Exclude retailers",
+      "Exclude consultancies",
+      "Exclude consumer-only software businesses"
+    ],
+    "positive": [],
+    "negative": [],
+    "primary": [
+      "Sales Manager",
+      "Sales Director",
+      "VP of Strategy"
+    ],
+    "secondary": [],
+    "department": [],
+    "seniority": [],
+    "roleRequirements": [],
+    "roleExclusions": [
+      "associate",
+      "assistant",
+      "deputy",
+      "VP of Sales",
+      "partnerships",
+      "marketing"
+    ]
+  },
+  {
+    "segment": [
+      "1"
+    ],
+    "business": [
+      "1"
+    ],
+    "headcount": [
+      "3"
+    ],
+    "geography": [
+      "2"
+    ],
+    "requirements": [
+      "18",
+      "19",
+      "20"
+    ],
+    "disqualifiers": [
+      "4",
+      "9"
+    ],
+    "positive": [],
+    "negative": [],
+    "primary": [
+      "5"
+    ],
+    "secondary": [],
+    "department": [],
+    "seniority": [],
+    "roleRequirements": [
+      "5"
+    ],
+    "roleExclusions": [
+      "8",
+      "9"
+    ]
+  },
+  {
+    "d": [
+      {
+        "i": 0,
+        "a": [
+          {
+            "c": 0,
+            "s": "S"
+          }
+        ]
+      },
+      {
+        "i": 1,
+        "a": [
+          {
+            "c": 0,
+            "s": "S"
+          }
+        ]
+      },
+      {
+        "i": 2,
+        "a": [
+          {
+            "c": 0,
+            "s": "S"
+          }
+        ]
+      },
+      {
+        "i": 3,
+        "a": [
+          {
+            "c": 0,
+            "s": "S"
+          }
+        ]
+      },
+      {
+        "i": 4,
+        "a": [
+          {
+            "c": 0,
+            "s": "S"
+          }
+        ]
+      },
+      {
+        "i": 5,
+        "a": [
+          {
+            "c": 0,
+            "s": "S"
+          }
+        ]
+      },
+      {
+        "i": 6,
+        "a": [
+          {
+            "c": 0,
+            "s": "S"
+          }
+        ]
+      },
+      {
+        "i": 7,
+        "a": [
+          {
+            "c": 0,
+            "s": "S"
+          }
+        ]
+      },
+      {
+        "i": 8,
+        "a": [
+          {
+            "c": 0,
+            "s": "S"
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -35,6 +35,8 @@ type Lead = {
   title: string;
   company_fit: string | null;
   title_fit: string | null;
+  company_state: string;
+  title_state: string;
   status: string;
 };
 const statusNames: Record<string, string> = {
@@ -57,8 +59,12 @@ const statusNames: Record<string, string> = {
   title_no_fit: "Title no fit",
   company_uncertain: "Company evidence insufficient",
   title_uncertain: "Title evidence insufficient",
-  fit: "Fit",
-  no_fit: "No fit",
+  fit: "Pass",
+  no_fit: "Fail",
+  insufficient_evidence: "Insufficient evidence",
+  not_evaluated: "Not evaluated",
+  pending: "Pending",
+  processing_error: "Processing error",
 };
 const format = (value: number) => Number(value || 0).toLocaleString();
 const date = (value: string) =>
@@ -667,10 +673,10 @@ function LeadPage({
                   <td>{r.first_name || "—"}</td>
                   <td>{r.company || "—"}</td>
                   <td>
-                    <Badge status={r.company_fit} />
+                    <Badge status={r.company_state} />
                   </td>
                   <td>
-                    <Badge status={r.title_fit} />
+                    <Badge status={r.title_state} />
                   </td>
                 </tr>
                 {selected.includes(r.line) && (
@@ -819,11 +825,11 @@ function CampaignPage({ id, section }: { id: string; section: string }) {
   const tab =
     tabs.find((t) => t.toLowerCase() === section) ||
     (["review", "failed"].includes(c.status) ? "Prompts" : "Overview");
-  async function pause() {
+  async function changeProcessing(action: "pause" | "retry-company") {
     setBusy(true);
     setActionError("");
     try {
-      await request(detailPath(id) + "/pause", { method: "POST" });
+      await request(detailPath(id) + "/" + action, { method: "POST" });
       reload();
     } catch (e) {
       setActionError((e as Error).message);
@@ -854,7 +860,7 @@ function CampaignPage({ id, section }: { id: string; section: string }) {
           <Progress c={c} />
           <TokenUsage c={c} />
           <div className="actions">
-            <button onClick={pause} disabled={busy}>
+            <button onClick={() => changeProcessing("pause")} disabled={busy}>
               {busy ? "Pausing…" : "Pause processing"}
             </button>
           </div>
@@ -876,6 +882,13 @@ function CampaignPage({ id, section }: { id: string; section: string }) {
             <>
               <Overview c={c} />
               <TokenUsage c={c} />
+              {c.status === "complete" && c.counts.company_uncertain > 0 && (
+                <div className="actions">
+                  <button onClick={() => changeProcessing("retry-company")} disabled={busy}>
+                    {busy ? "Starting…" : "Retry insufficient company evidence"}
+                  </button>
+                </div>
+              )}
               {["review", "paused", "failed"].includes(c.status) && (
                 <div className="actions">
                   <a className="primary" href={campaignLink(id, "Prompts")}>

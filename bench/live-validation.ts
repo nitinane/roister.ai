@@ -99,14 +99,16 @@ function mockReply(payload: {rubric:string;records?:{id:number;attributes:Record
   const records = payload.records ?? payload.rows.map(([id,...values])=>({id,
     attributes:Object.fromEntries(payload.columns.slice(1).map((field,i)=>[field,values[i]]))}));
   const decisions = records.map(({id,attributes})=>{
-    const row = fixture.find(r=>companyStage ? r[1]===attributes["Company Name"] : r[6]===attributes.Title && r[10]!=="-");
+    const row = fixture.find(r=>companyStage ? (payload.records ? r[1]===attributes["Company Name"] : r[5]===attributes["Company Description"]) : r[6]===attributes.Title && r[10]!=="-");
     assert.ok(row);
     return {id,fit:row[companyStage?9:10]==="fit",quote:row[5],title:row[6]};
   });
   const content = payload.rubric === "" ? {d:decisions.map(({id,title})=>id+"|R|"+title.split(/\s*[|·•]\s*/u).join("~"))} :
     payload.records ? Object.fromEntries(decisions.map(({id,fit,quote})=>
     [id,companyStage ? fit?quote:"" : fit?"fit":"no_fit"])) :
-    {d:decisions.map(({id,fit,quote,title})=>id+"|"+(fit?companyStage?"F|"+quote:"F|"+title+"|"+title:"M"))};
+    {d:decisions.map(({id,fit,title})=>companyStage
+      ? {i:id,a:[{c:0,s:fit?"S":"C"}]}
+      : id+"|"+(fit?"F|"+title+"|"+title:"M"))};
   return Response.json({choices:[{message:{content:JSON.stringify(content)}}]});
 }
 

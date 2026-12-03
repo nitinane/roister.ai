@@ -20,7 +20,7 @@ export const criteria = {
 export type Criteria = Record<keyof typeof criteria, string[]>;
 export type Rules = { version: 1; company: string; title: string; criteria: Criteria;
   sourceOnly?: true;
-  titlePolicy?: {preferExplicitCompound?:boolean; headUsesSeniority?:boolean; rejectMissingEvidence?:boolean; allowedScopes?:string[]} };
+  titlePolicy?: {preferExplicitCompound?:boolean; headUsesSeniority?:boolean; rejectMissingEvidence?:boolean; allowedScopes?:string[]; excludedModifiers?:string[]} };
 type Stage = "company" | "title";
 type Decision = "PASS" | "REJECT" | "UNCERTAIN";
 const keys = Object.keys(criteria) as (keyof Criteria)[];
@@ -76,7 +76,7 @@ const regions: Record<string,string[]> = {
 const places = new Map(Object.entries(regions).flatMap(([region,countries]) => countries.map(country => [country,region] as const)));
 const aliases = new Map([["us","united states"],["usa","united states"],["united states of america","united states"],["uk","united kingdom"],["czech republic","czechia"]]);
 
-function locationDecision(required: string[], item: LeadRow): Decision {
+export function locationDecision(required: string[], item: LeadRow): Decision {
   if (!required.length) return "PASS";
   function place(s: string) { const k = key(s); return aliases.get(k) ?? k; }
   const country = place(item["Company Country"] ?? "");
@@ -85,6 +85,119 @@ function locationDecision(required: string[], item: LeadRow): Decision {
   const allowed = required.flatMap(v => v.split(/\s+or\s+|[,;]/i)).map(place);
   if (allowed.includes(country) || allowed.includes(region)) return "PASS";
   return allowed.every(v => Object.hasOwn(regions,v) || places.has(v)) ? "REJECT" : "UNCERTAIN";
+}
+
+// A declared contact section belongs to the title stage. Keep subsequent
+// sections (including custom evidence policy) in their original order.
+function companySourceTail(tail:string) {
+  const heading=/^(?:contact|buyer|title|role)[ \t]+(?:requirements|criteria)(?:[ \t]*\(([^()\r\n]*)\))?[ \t]*:?[ \t]*\r?\n/i.exec(tail);
+  if (!heading || (heading[1] && !/^(?:all mandatory|any (?:one )?(?:eligible )?(?:roles?|titles?|contacts?|buyers?))$/i.test(heading[1]))) return tail;
+  const body=tail.slice(heading[0].length);
+  // PDF wrapping can put half a sentence on a line. A paragraph break or
+  // a heading after a finished sentence bounds the declared section.
+  const boundary=/\r?\n[ \t]*\r?\n|(?<=[.!?])\r?\n(?=[^.!?\r\n]+(?:\r?\n|$))/.exec(body);
+  const contact=boundary ? body.slice(0,boundary.index) : body;
+  // A mixed employer/contact condition is not a standalone title section.
+  const clauses=contact.replace(/\s+/g," ").split(/(?<=[.!?])\s+/);
+  const roleOnly=clauses.every(clause=>{
+    const words=key(clause.replace(/[.!?]$/,"")).split(" ");
+    if (alternatives([clause.replace(/[.!?]$/,"")]).every(Boolean)) return true;
+    // Unknown terms may carry a custom employer condition. Preserve that
+    // passage unless its entire vocabulary concerns roles and role policy.
+    return words.every(word=>rolePolicyWords.has(word));
+  });
+  const rest=roleOnly
+    ? (boundary ? body.slice(boundary.index).trimStart() : "")
+    : tail;
+  // The final lead join is already performed downstream. Remove only a
+  // standalone conjunction of the two stages, never a qualified exception.
+  return withoutLeadJoin(rest);
+}
+
+function withoutLeadJoin(text:string) {
+  const join=/(?:^|(?<=[.!?\n])[ \t\r\n]*)(?:qualify|approve|accept)(?:\s+(?:a|the)\s+lead)?\s+only\s+(?:when|if)\s+(?:both\s+)?(?:company\s+and\s+contact|contact\s+and\s+company)\s+(?:requirements|criteria)\s+are\s+(?:established|met|satisfied)\.(?=\s|$)/gi;
+  return text.replace(join,"").trim();
+}
+
+// A full-source rubric can still prove an independent rejection. Recognize only
+// explicit mandatory sentences, and leave exceptions and free-form semantics
+// with the approved rubric. This proof never approves a company by itself.
+export function authoritativeCompanyChecks(rules:Rules|null,prompt:string) {
+  const marker = "\n\nAuthoritative ICP source\n";
+  if (!rules?.sourceOnly || rules.company!==prompt || !prompt.includes(marker)) return null;
+  const source = prompt.slice(prompt.indexOf(marker)+marker.length);
+  const section = /^(?:company|organization|account|employer)[ \t]+(?:requirements|criteria)[ \t]*\(all mandatory\)[ \t]*\r?\n/im.exec(source);
+  if (!section) return null;
+  // The multline anchor finds headings; collect complete sentences between
+  // those headings rather than interpreting a clause split by PDF wrapping.
+  const companyText = source.slice(section.index+section[0].length);
+  const end = /^(?:contact|buyer|title|role)\s+(?:requirements|criteria)\b/im.exec(companyText);
+  const company = (end ? companyText.slice(0,end.index) : companyText).trim();
+  const remainder = source.slice(0,section.index)+"\n"+(end ? companyText.slice(end.index) : "");
+  if (/\b(?:unless|except|exceptions?|overrides?|waiv\w*|either|and\/or|depending|alternatively|instead|irrespective)\b/i.test(company) ||
+      /(?:except|unless|waive|override)[^.!?]*\b(?:company|headcount|headquarters|employee)|\b(?:company|headcount|headquarters|employee)[^.!?]*(?:except|unless|waive|override)/i.test(remainder)) return null;
+  const originalSentences = company.split(/(?<=[.!?])\s+/);
+  const sentences = originalSentences.map(sentence=>sentence.replace(/\s+/g," "));
+  if (sentences.some(sentence=>/^or\b/i.test(sentence))) return null;
+  const ranges = sentences.flatMap(sentence=>{
+    const m=/^Employee count must be between (\d+) and (\d+) (inclusive|exclusive)\.$/i.exec(sentence);
+    if(!m)return [];
+    const delta=m[3].toLowerCase()==="exclusive"?1:0;
+    const band = `${Number(m[1])+delta}-${Number(m[2])-delta}`;
+    return interval(band) ? [{sentence,value:band}] : [];
+  });
+  const locations = sentences.flatMap(sentence=>{
+    const m=/^Company headquarters must be in (.+)\.$/i.exec(sentence);
+    const allowed=m?.[1].split(/\s+or\s+|[,;]/i).map(value=>key(value).replace(/^the /,""));
+    if(!allowed?.every(place=>places.has(place)||aliases.has(place)||Object.hasOwn(regions,place)))return [];
+    return [{sentence,value:allowed.join("; ")}];
+  });
+  const requiresSoftware = sentences.some(sentence=>
+    /^(?:The company must )?sell (?:(?:subscription(?:-| )based|cloud(?:-| )based|enterprise|commercial|business|B2B) )*software(?: to (?:businesses|companies|enterprises|organizations))?(?: \([a-z0-9 -]+\))?\.$/i.test(sentence));
+  const resolved = new Set([...(ranges.length===1?ranges:[]),...(locations.length===1?locations:[])].map(rule=>rule.sentence));
+  const semanticText = originalSentences.filter((_,i)=>!resolved.has(sentences[i])).join(" ");
+  const start = prompt.indexOf(marker)+marker.length+section.index+section[0].length;
+  const originalTail=end ? companyText.slice(end.index) : "";
+  const tail=companySourceTail(originalTail);
+  const semanticPrompt = resolved.size || tail!==originalTail
+    ? [prompt.slice(0,start)+semanticText,tail].filter(Boolean).join("\n") : prompt;
+  return {headcount:ranges.length===1?[ranges[0].value]:[],geography:locations.length===1?[locations[0].value]:[],
+    requiresSoftware,semanticPrompt};
+}
+
+export function authoritativeCompanyMismatch(checks:ReturnType<typeof authoritativeCompanyChecks>,item:LeadRow) {
+  return !!checks && (employeeDecision(checks.headcount,item)==="REJECT" ||
+    locationDecision(checks.geography,item)==="REJECT" ||
+    (checks.requiresSoftware && /(?:^|[.;]\s*)\s*(?:it |the company )?does not sell software\s*(?:[.;]|$)/i.test(item["Company Description"] ?? "")));
+}
+
+export function companyEvidenceForReview(item:LeadRow) {
+  return !!(item["Company Description"]?.trim() && item["Company Country"]?.trim() &&
+    (item["Company Size"]?.trim() || item["Company Employee Count"]?.trim()));
+}
+
+export type CompanyChecks = {
+  headcount: string[];
+  geography: string[];
+  businessEvidence: boolean;
+  structuredOnly?: boolean;
+};
+
+export function semanticCompanyChecks(rules: Rules|null, prompt: string): CompanyChecks | undefined {
+  const source = authoritativeCompanyChecks(rules,prompt);
+  if (source) return {headcount:source.headcount,geography:source.geography,businessEvidence:source.requiresSoftware};
+  if (!verified(rules,"company",prompt)) return;
+  const c = rules.criteria;
+  const headcount=!c.requirements.length && parts(c.headcount).every(interval) ? c.headcount : [];
+  const geography=!c.requirements.length &&
+      c.geography.flatMap(value=>value.split(/\s+or\s+|[,;]/i)).map(key)
+        .every(place=>places.has(place)||aliases.has(place)||Object.hasOwn(regions,place)) ? c.geography : [];
+  return {headcount,geography,
+    structuredOnly:!!(headcount.length || geography.length) && headcount.length===c.headcount.length &&
+      geography.length===c.geography.length && !c.segment.length && !c.business.length &&
+      !c.requirements.length && !c.disqualifiers.length,
+    businessEvidence:!!c.business.length,
+  };
 }
 
 // Match whole designations; modifiers such as "assistant", "advisory" or "operations"
@@ -99,6 +212,12 @@ const departments = new Map([
   ...["marketing","strategy","sales","finance","engineering","operations","technology","research","human resources",
     "partnerships","business development","sales operations"].map(value=>[value,value] as const),
   ["strategic partnerships","partnerships"],
+]);
+const rolePolicyWords = new Set([
+  ...[...levels.keys(),...departments.keys()].flatMap(value=>value.split(" ")),
+  ..."a an the and or of for to in are is be do does not only when if unless as with without at any one all".split(" "),
+  ..."role roles title titles authority level levels exact minimum maximum seniority scope scopes modifier modifiers regional national global".split(" "),
+  ..."include exclude qualify qualifies eligible ineligible allowed excluded required separate explicitly established associate assistant deputy".split(" "),
 ]);
 const authorityPattern = "vice president|director|manager|analyst|intern|president";
 type Role = {level:string; department?:string; scope?:string; minimum?:boolean};
@@ -159,12 +278,13 @@ function alternatives(values:string[]) {
   });
 }
 
+const companyHeading = /^(?:(?:ideal|target|eligible|prospective)\s+)?(?:compan(?:y|ies)|organi[sz]ations?|employers?|accounts?|businesses|firmographics?)(?:\s+(?:requirements?|criteria|eligibility|fit|profile|targets?))?$/i;
+const roleHeading = /^(?:(?:primary|secondary|target|eligible|ideal)\s+)?(?:contacts?|buyers?|decision[ -]makers?|job titles?|roles?|buyer roles?|buyer personas?)(?:\s+(?:requirements?|criteria|eligibility|fit|profile|targets?|titles?|roles?))?$/i;
+
 // An incomplete model summary can still be usable when the original document
 // explicitly identifies its targets. These checks establish presence only;
 // they do not extract restrictions or authorize deterministic scoring.
 export function sourceTargets(source:string) {
-  const companyHeading = /^(?:(?:ideal|target|eligible|prospective)\s+)?(?:compan(?:y|ies)|organi[sz]ations?|employers?|accounts?|businesses|firmographics?)(?:\s+(?:requirements?|criteria|eligibility|fit|profile|targets?))?$/i;
-  const roleHeading = /^(?:(?:primary|secondary|target|eligible|ideal)\s+)?(?:contacts?|buyers?|decision[ -]makers?|job titles?|roles?|buyer roles?|buyer personas?)(?:\s+(?:requirements?|criteria|eligibility|fit|profile|targets?|titles?|roles?))?$/i;
   const companyDetail = /^(?:industry|sector|business model|firm size|headquarters|employees|employee count|headcount|company size|location):\s*\S/i;
   const companyStatement = /^(?:sell|provide|offer|operate|manufacture|develop|build|serve)\s+\S|^(?:company|companies|organi[sz]ations?|employers?)\s+.*\b(?:must|are|have|with)\b|^(?:employee count|headquarters)\s+must\b/i;
   const positive = (text:string) => !/^(?:exclude|reject|avoid|ineligible|none\b|unknown\b|not\b|n\/a\b)/i.test(text);
@@ -236,6 +356,79 @@ export function coveredProfile(source:string, extracted:Criteria) {
   return {scopeSource, exactAuthority, titlePolicy:allowedScopes===undefined ? undefined : {allowedScopes}};
 }
 
+// Compile only complete, supported statements. The editable source and historical
+// prompt cache stay authoritative; projection happens after prompt approval.
+export function projectTitle(rules:Rules|null, prompt:string): {prompt:string;rules:Rules|null;uncertain?:boolean} {
+  const marker="\n\nAuthoritative ICP source\n";
+  if (!rules?.sourceOnly || rules.title!==prompt && !prompt.includes(marker)) return {prompt,rules};
+  const source=prompt.split(marker)[1];
+  const unknown={prompt, rules:null, uncertain:true};
+  if (rules.title!==prompt || !source || prompt.split(marker).length!==2) return unknown;
+  const headings=Array.from(source.matchAll(/^([^\r\n():]+?)(?:[ \t]*\(([^()\r\n]*)\))?[ \t]*:?[ \t]*\r?$/gm));
+  const companies=headings.filter(h=>companyHeading.test(h[1].trim()));
+  const contacts=headings.filter(h=>roleHeading.test(h[1].trim()));
+  const [company]=companies, [contact]=contacts;
+  if (companies.length!==1 || contacts.length!==1 || company.index>=contact.index ||
+      company[2] && !/^all mandatory$/i.test(company[2])) return unknown;
+  const preamble=source.slice(0,company.index).trim();
+  const employer=source.slice(company.index+company[0].length,contact.index).trim();
+  // An unrecognized passage before the contact section may govern both stages.
+  // Keep it authoritative and explicitly abstain instead of dropping it.
+  const sentences=(s:string)=>s.trim().replace(/\s+/g," ").split(/(?<=[.!?])\s+/);
+  if (preamble && !preamble.split(/\r?\n/).every(line=>
+    /^(?:ideal customer profile|[\w. -]+ \| [\w -]+ campaign)$/i.test(line.trim()))) return unknown;
+  function companyOnly(clause:string) {
+    if (/^Employee count must be between \d+ and \d+ (?:inclusive|exclusive)\.$/i.test(clause)) return true;
+    const location=/^Company headquarters must be in (.+)\.$/i.exec(clause);
+    if (location) return location[1].split(/\s+or\s+|[,;]/i).every(value=>{
+      const place=key(value).replace(/^the /,"");
+      return places.has(place) || aliases.has(place) || Object.hasOwn(regions,place);
+    });
+    if (/^(?:the company must )?(?:sell|provide|offer) (?:[\w-]+ )?software to (?:businesses|companies|enterprises|employers|organizations)(?: \([\w-]+(?: [\w-]+)?\))?\.$/i.test(clause)) return true;
+    if (/^(?:employees|firm size|headcount):\s*\d+(?:\s*[-?]\s*\d+)?\.?$/i.test(clause)) return true;
+    const exclude=/^exclude (.+)\.$/i.exec(clause);
+    return !!exclude && exclude[1].split(/,\s*(?:and )?| and /i).every(noun=>
+      /^(?:(?:consumer-only|commercial|industrial|software|retail|wholesale|public|private) )*(?:firms|companies|businesses|retailers|resellers|consultancies|manufacturers|organizations)$/i.test(noun));
+  }
+  if (!sentences(employer).every(companyOnly)) return unknown;
+  const body=source.slice(contact.index+contact[0].length);
+  const evidence=/^(?:evidence(?: and decision)? policy|evidence requirements|decision policy):?[ \t]*\r?$/im.exec(body);
+  const roles=sentences(withoutLeadJoin((evidence ? body.slice(0,evidence.index) : body).replace(/\s+/g," "))).filter(clause=>!companyOnly(clause));
+  const policy=evidence ? sentences(withoutLeadJoin(body.slice(evidence.index+evidence[0].length).replace(/\s+/g," ").trim())).filter(clause=>!companyOnly(clause)).join(" ") : "";
+  const rubric=["Evaluate contact eligibility. Match function and authority within the same role.",contact[0].trim(),
+    ...roles,policy].filter(Boolean).join("\n");
+  // A cross-stage exception needs evidence beyond the title contract.
+  if (/\b(?:compan(?:y|ies)|employer|headquarters|headcount|employees?|revenue|firmographics?)\b/i.test([...roles,policy].join(" "))) return unknown;
+  const semantic={prompt:rubric+"\nUse only supplied contact evidence. Return uncertain if an applicable requirement cannot be established.",rules:null};
+  if (!roles.length || contact[2] && !/^any (?:one )?eligible roles?$/i.test(contact[2]) || !alternatives([roles[0].replace(/\.$/,"")]).every(Boolean)) return semantic;
+  const c=Object.fromEntries(keys.map(k=>[k,[] as string[]])) as Criteria;
+  c.primary=[roles[0].replace(/\.$/,"")];
+  const declarations=["Primary: "+c.primary[0]];
+  let excludedModifiers:string[]|undefined;
+  const list=(s:string)=>s.toLowerCase().split(/,\s*(?:and )?| and /);
+  const targets=alternatives(c.primary);
+  for (const clause of roles.slice(1)) {
+    const excluded=/^Exclude ([a-z ,]+) roles\.$/i.exec(clause);
+    const exception=/^(.+) roles do not qualify unless a separate explicitly eligible role is established\.$/i.exec(clause);
+    if (excluded && list(excluded[1]).every(v=>["associate","assistant","deputy"].includes(v))) {
+      excludedModifiers=[...(excludedModifiers??[]),...list(excluded[1])];
+    } else if (exception && list(exception[1]).every(v=>{
+      // This exception is redundant only for roles disjoint from every target.
+      const other=role(v);
+      return targets.every(r=>r?.department && (other?.department
+        ? r.department!==other.department || !r.minimum && r.level!==other.level
+        : departments.has(v) && r.department!==departments.get(v)));
+    })) continue;
+    else if (/^Authority levels are exact|^(?:[a-z ,]+ )?scope modifiers?\b/i.test(clause)) declarations.push(clause);
+    else return semantic;
+  }
+  if (policy && !sentences(policy).every(s=>/^(?:Use only the supplied lead data|Reject confirmed mismatches|If a required fact is missing and no confirmed mismatch exists, record insufficient evidence; do not invent facts|Continue processing the remaining leads)\.$/i.test(s))) return semantic;
+  const coverage=coveredProfile(declarations.join("\n"),c);
+  if (!coverage) return semantic;
+  return {prompt:rubric,rules:{version:1 as const,company:rules.company,title:rubric,criteria:c,
+    titlePolicy:{...coverage.titlePolicy,excludedModifiers}}};
+}
+
 function exactFacet(required: string[], actual: string | undefined, vocabulary: ReadonlyMap<string,string>): Decision {
   if (!required.length) return "PASS";
   const value = vocabulary.get(key(actual ?? ""));
@@ -253,9 +446,12 @@ function titleDecision(c: Criteria, item: LeadRow, policy?:Rules["titlePolicy"],
   const metadataDepartment = departments.get(key(item.Department ?? ""));
   const head = /^head of (.+)$/.exec(key(explicit));
   const headDepartment = head && departments.get(head[1]);
-  const candidates = facts ?? titleRoles(explicit) ??
+  const parsed = facts ?? titleRoles(explicit) ??
     (policy?.headUsesSeniority && metadataLevel && headDepartment ? [{level:metadataLevel,department:headDepartment}] : null);
-  if (!candidates || (!roles.length && !c.department.length && !c.seniority.length)) return "UNCERTAIN";
+  if (!parsed || (!roles.length && !c.department.length && !c.seniority.length)) return "UNCERTAIN";
+  const candidates = policy?.excludedModifiers ? parsed.filter(candidate=>
+    !policy.excludedModifiers!.some(modifier=>candidate.level.startsWith(modifier+" "))) : parsed;
+  if (!candidates.length) return "REJECT";
 
   function matches(required:Role|null, candidate:Role): Decision {
     if (!required) return "UNCERTAIN";
@@ -281,7 +477,7 @@ function titleDecision(c: Criteria, item: LeadRow, policy?:Rules["titlePolicy"],
     });
     return outcomes.includes("PASS") ? "PASS" : outcomes.every(d=>d==="REJECT") ? "REJECT" : "UNCERTAIN";
   }
-  const effective = candidates.map(role=>({...role,department:role.department ?? (candidates.length===1 ? metadataDepartment : undefined)}));
+  const effective = candidates.map(role=>({...role,department:role.department ?? (parsed.length===1 ? metadataDepartment : undefined)}));
   const outcome = evaluate(effective);
   if (policy?.preferExplicitCompound && candidates.length>1) return outcome;
   const consistent = candidates.some(role=>
@@ -327,11 +523,17 @@ export function needsTitleExtraction(item:LeadRow) {
   return !!item.Title?.trim() && titleRoles(item.Title)===null;
 }
 
+export function firmographicDecision(checks:Pick<CompanyChecks,"headcount"|"geography">|undefined, item:LeadRow):Decision {
+  if (!checks) return "PASS";
+  const count=employeeDecision(checks.headcount,item), location=locationDecision(checks.geography,item);
+  if (count==="REJECT" || location==="REJECT") return "REJECT";
+  return count==="PASS" && location==="PASS" ? "PASS" : "UNCERTAIN";
+}
+
 function companyDecision(c: Criteria, item: LeadRow): Decision {
-  if (c.requirements.some(v => /\b(except|unless|instead|alternatively)\b/i.test(v))) return "UNCERTAIN";
-  const count = employeeDecision(c.headcount,item), location = locationDecision(c.geography,item);
-  if (count === "REJECT" || location === "REJECT") return "REJECT";
-  if (count === "UNCERTAIN" || location === "UNCERTAIN") return "UNCERTAIN";
+  if (c.requirements.some(v => /\b(except|unless|instead|alternatively|either|or|waiv\w*|overrides?)\b/i.test(v))) return "UNCERTAIN";
+  const structured=firmographicDecision(c,item);
+  if (structured!=="PASS") return structured;
   if (c.segment.length || c.business.length || c.requirements.length || c.disqualifiers.length) return "UNCERTAIN";
   return c.headcount.length || c.geography.length ? "PASS" : "UNCERTAIN";
 }
@@ -342,13 +544,21 @@ export function evaluateRules(rules: unknown, stage: Stage, prompt: string, item
 }
 
 export function unresolvedPrompt(rules: unknown, stage: Stage, prompt: string, items: LeadRow[]): string {
-  if (!items.length || stage !== "company" || !verified(rules,stage,prompt)) return prompt;
+  if (!items.length || stage !== "company") return prompt;
+  const approved=rules as Rules|null;
+  const source = authoritativeCompanyChecks(approved,prompt);
+  if (source) return source.semanticPrompt;
+  if (approved?.sourceOnly && approved.company===prompt && prompt.includes("\n\nAuthoritative ICP source\n")) {
+    const contact=/^(?:contact|buyer|title|role)[ \t]+(?:requirements|criteria)\b/im.exec(prompt);
+    if (contact) return prompt.slice(0,contact.index)+companySourceTail(prompt.slice(contact.index));
+  }
+  if (!verified(rules,stage,prompt)) return prompt;
   const c = rules.criteria;
-  if (c.requirements.length) return prompt;
+  const checks=semanticCompanyChecks(rules,prompt)!;
   const remove = new Set<string>();
-  if (c.headcount.length && items.every(i => employeeDecision(c.headcount,i) === "PASS"))
+  if (checks.headcount.length)
     remove.add("Required employee count: " + c.headcount.join("; ") + ". Use the numeric headcount when available; it takes precedence over a size band.");
-  if (c.geography.length && items.every(i => locationDecision(c.geography,i) === "PASS"))
+  if (checks.geography.length)
     remove.add("Required company location: " + c.geography.join("; "));
   return prompt.split("\n").filter(line => !remove.has(line)).join("\n");
 }

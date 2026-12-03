@@ -107,6 +107,9 @@ export function postCheck(row: LeadRow) {
 }
 
 function personName(value: string, first = false) {
+  // Preserve a supplied alphanumeric name, including its identifying digits.
+  const name=value.trim();
+  if (/^[\p{L}\p{M}\p{N}]+$/u.test(name) && /\p{L}/u.test(name) && /\p{N}/u.test(name)) return name;
   // Keep accented letters, apostrophes and hyphens inside a name.
   const words = value.replace(/[^\p{L}\p{M}\s.'’\-]|[\uFE0E\uFE0F]/gu, " ");
   const trimmed = first ? words.replace(/^\s*(?:(?:dr|prof(?:essor)?|mr|mrs|ms|miss|sir)\b\.?\s*)+/i, "") : words;
@@ -142,7 +145,9 @@ const companyFields = ["Company Name", "Company Industry", "Company Industry Tag
 function evidence(row: LeadRow, keys: string[]) {
   return Object.fromEntries(keys.filter(key => row[key]?.trim()).map(key => [key, row[key].trim().slice(0, 1800)]));
 }
-export function companyEvidence(row: LeadRow) { return evidence(row, companyFields); }
+export function companyEvidence(row: LeadRow) {
+  return Object.fromEntries(companyFields.flatMap(field=>row[field]?.trim() ? [[field,row[field].trim()]] : []));
+}
 export function titleEvidence(row: LeadRow) { return evidence(row, ["Title", "Department", "Seniority"]); }
 
 // Enforce only unambiguous numeric bands in the reviewed prompt. Other wording

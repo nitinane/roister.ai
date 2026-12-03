@@ -238,6 +238,7 @@ tr:last-child td {
   color: #105528;
 }
 .badge.failed,
+.badge.processing_error,
 .badge.no_fit,
 .badge.company_no_fit,
 .badge.title_no_fit {
@@ -245,6 +246,7 @@ tr:last-child td {
   color: #9e2022;
 }
 .badge.review,
+.badge.insufficient_evidence,
 .badge.paused {
   background: #fff0cf;
   color: #81520a;
