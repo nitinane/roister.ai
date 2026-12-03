@@ -1,0 +1,19 @@
+First Name,Last Name,Email,Company Name,Company Employee Count,Company Country,Industry,Company Description,Title,Department,Seniority,Company Website
+Test01,Example,lead01@aster-cloud.example,Aster Cloud,100,United States,B2B SaaS,Subscription cloud workflow software for businesses,Regional Sales Manager,Sales,Manager,https://aster-cloud.example
+Test02,Example,lead02@aster-cloud.example,Aster Cloud,100,United States,B2B SaaS,Subscription cloud workflow software for businesses,Director of Sales,Sales,Director,https://aster-cloud.example
+Test03,Example,lead03@aster-cloud.example,Aster Cloud,100,United States,B2B SaaS,Subscription cloud workflow software for businesses,VP of Partnerships and Sales,Sales,VP,https://aster-cloud.example
+Test04,Example,lead04@aster-cloud.example,Aster Cloud,100,United States,B2B SaaS,Subscription cloud workflow software for businesses,Director of Strategic Partnerships,Partnerships,Director,https://aster-cloud.example
+Test05,Example,lead05@birch-metrics.example,Birch Metrics,50,Canada,B2B SaaS,Subscription analytics software for businesses,VP of Strategy,Strategy,VP,https://birch-metrics.example
+Test06,Example,lead06@cedar-stack.example,Cedar Stack,500,United States,B2B SaaS,Subscription inventory software for businesses,Sales Manager,Sales,Manager,https://cedar-stack.example
+Test07,Example,lead07@delta-stack.example,Delta Stack,49,United States,B2B SaaS,Subscription inventory software for businesses,Sales Manager,Sales,Manager,https://delta-stack.example
+Test08,Example,lead08@elm-stack.example,Elm Stack,501,Canada,B2B SaaS,Subscription inventory software for businesses,Director of Sales,Sales,Director,https://elm-stack.example
+Test09,Example,lead09@fern-stack.example,Fern Stack,120,India,B2B SaaS,Subscription inventory software for businesses,Sales Manager,Sales,Manager,https://fern-stack.example
+Test10,Example,lead10@grove-retail.example,Grove Retail,120,Canada,Retail,Operates physical grocery stores; does not sell software,Sales Manager,Sales,Manager,https://grove-retail.example
+Test11,Example,lead11@harbor-cloud.example,Harbor Cloud,150,Canada,B2B SaaS,Subscription accounting software for businesses,Associate Sales Director,Sales,Associate Director,https://harbor-cloud.example
+Test12,Example,lead12@harbor-cloud.example,Harbor Cloud,150,Canada,B2B SaaS,Subscription accounting software for businesses,Assistant to the Sales Manager,Sales,Assistant,https://harbor-cloud.example
+Test13,Example,lead13@harbor-cloud.example,Harbor Cloud,150,Canada,B2B SaaS,Subscription accounting software for businesses,Director of Strategy,Strategy,Director,https://harbor-cloud.example
+Test14,Example,lead14@iris-cloud.example,Iris Cloud,200,United States,B2B SaaS,Subscription HR software for businesses,National Sales Director,Sales,Director,https://iris-cloud.example
+Test15,Example,lead15@juniper-cloud.example,Juniper Cloud,200,Canada,B2B SaaS,Subscription HR software for businesses,Marketing Manager,Marketing,Manager,https://juniper-cloud.example
+Test16,Example,lead16@kite-cloud.example,Kite Cloud,,Canada,B2B SaaS,Subscription HR software for businesses,Sales Manager,Sales,Manager,https://kite-cloud.example
+Test17,Example,lead17@lumen-cloud.example,Lumen Cloud,100,United States,B2B SaaS,Subscription HR software for businesses,,,,https://lumen-cloud.example
+Test18,Example,lead18@maple-cloud.example,Maple Cloud,80,Canada,B2B SaaS,Subscription HR software for businesses,Sales Manager,Sales,Manager,https://maple-cloud.example

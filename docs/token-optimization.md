@@ -42,4 +42,4 @@ The database tests require a disposable localhost PostgreSQL instance and create
 
 Run `npm run db:init` against staging and `npm run build` before deployment. For Vercel, the existing build command applies the additive schema before the bundle is served. Production schema changes require approval before deploying this revision.
 
-The offline regressions establish fixture and CSV parity. Live model accuracy, reasoning-token savings, and latency remain unmeasured. Unresolved evidence can require a revised rubric or source data. A provider request that loses its response retains an estimated charge, and provider-reported usage can exceed a reservation if the input estimate is low. The repository has no lint script.
+The offline regressions establish fixture and CSV parity. These offline results estimate transport size. The README reports a separate live staging run on the 18-lead sample. Unresolved evidence can require a revised rubric or source data. A provider request that loses its response retains an estimated charge, and provider-reported usage can exceed a reservation if the input estimate is low. The repository has no lint script.

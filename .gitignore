@@ -6,3 +6,13 @@ dist/
 .uploads/
 .vercel/
 .benchmark-diagnostics/
+coverage/
+exports/
+tmp/
+*.sqlite
+*.sqlite3
+*.db
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

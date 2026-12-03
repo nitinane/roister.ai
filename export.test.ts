@@ -298,7 +298,7 @@ test("HTTP upload, qualification and legacy CSV exports preserve rows and consum
       assert.deepEqual(exact.leads.filter((r:{status:string})=>r.status.endsWith("_uncertain")).map((r:{line:number})=>r.line-1),[16,17]);
       assert.equal(exact.exported.length,0);
       assert.deepEqual(qaRequests,["paraphrase","grounded recovery","company"]);
-      const withMatchingDomains=csv.replace(/^(.+?)@example\.com,([^\r\n]*),https:\/\/([\w.-]+)(\r?)$/gm,"$1@$3,$2,https://$3$4");
+      const withMatchingDomains=await readFile(new URL("./fixtures/roister_test_leads_domain_matched.csv",import.meta.url),"utf8");
       const aligned=await qaCampaign(withMatchingDomains);
       assert.equal(aligned.counts.qualified,6);
       assert.equal(aligned.counts.mismatch,0);
