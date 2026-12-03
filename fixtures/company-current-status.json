@@ -1,0 +1,11 @@
+{
+  "rubric": "The company must currently offer in-house meter calibration and hold a valid calibration certificate.",
+  "cases": [
+    ["We hold a valid calibration certificate but outsource all meter calibration. We do not offer it in-house.", "no_fit"],
+    ["We offer in-house meter calibration. Our first calibration certificate is awaiting approval.", "no_fit"],
+    ["We offer in-house meter calibration. Our calibration certificate expired and has not been renewed.", "no_fit"],
+    ["We offer in-house meter calibration for local manufacturers.", "unknown"],
+    ["We offer in-house meter calibration under our currently valid calibration certificate.", "fit"],
+    ["We offer in-house meter calibration and plan to open a new certified calibration site next year.", "unknown"]
+  ]
+}

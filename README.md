@@ -8,27 +8,42 @@ Qualify a contact list against a client's ideal customer profile (ICP). Upload a
 
 ## Run locally
 
-Use Node.js 24, a UTF-8 PostgreSQL database on Neon and a chat-completions model that supports strict JSON Schema responses. The database role needs permission to create tables and indexes.
+Use Node.js 24 and a UTF-8 PostgreSQL server bound to loopback. Create a dedicated local database such as `lead_desk_dev`. The local role needs permission to create tables and indexes. Use a separate disposable loopback database for integration tests.
 
-```sh
-git clone https://github.com/nitinane/roister.ai.git
-cd roister.ai
+```powershell
 npm ci
+createdb -h 127.0.0.1 -U lead_desk_local lead_desk_dev
+createdb -h 127.0.0.1 -U lead_desk_local lead_desk_test
 ```
 
-Copy `.env.example` to `.env` with `cp .env.example .env` or, in PowerShell, `Copy-Item .env.example .env`.
+Create a local `.env` with the following settings. Substitute your local role, port and authentication details as needed. Before starting, check that both URLs use loopback. Shell variables override the file, so clear conflicting inherited values and leave `VERCEL` unset for the local worker.
 
-| Setting | Value |
-| --- | --- |
-| `DATABASE_URL` | Neon connection string, including its SSL parameters |
-| `LLM_BASE_URL` | Groq endpoint, defaults to `https://api.groq.com/openai/v1` |
-| `LLM_MODEL` | Defaults to `openai/gpt-oss-20b` for prompt generation and both scoring stages |
-| `LLM_API_KEY` | Server-side key from your [Groq console](https://console.groq.com/keys) |
-| `PORT` | Local HTTP port, default 3000 |
+```dotenv
+DATABASE_URL=postgres://lead_desk_local@127.0.0.1:5432/lead_desk_dev
+LLM_BASE_URL=http://127.0.0.1:3011/v1
+LLM_API_KEY=local-mock
+LLM_MODEL=openai/gpt-oss-20b
+HOST=127.0.0.1
+PORT=3010
+```
 
-Use a Groq Free Plan organization for free inference within its request and token allowances. Large campaigns may span more than one quota window. On a provider rate limit, the worker saves the retry time in Neon and resumes from the last committed batch automatically. The campaign page shows the scheduled retry time. [Groq rate limits](https://console.groq.com/docs/rate-limits)
+```powershell
+npm run db:init
+npm run dev
+```
 
-Run `npm run dev` and open **http://localhost:3000**. This builds the React client, initializes the schema and starts Express and its worker. Run `npm test` for the pipeline checks and `npm run build` to type-check the project and build the client.
+Open **http://127.0.0.1:3010/**. The development command builds React, initializes the schema again idempotently, and runs Express and the worker in one process. Campaign processing requires a compatible provider on the configured local port.
+
+To verify uploads, qualification, recovery, caching, token accounting and exports without live inference, run the tracked test suite. It starts its own temporary controlled provider and application and creates isolated PostgreSQL schemas.
+
+```powershell
+$env:TEST_DATABASE_URL = 'postgres://lead_desk_local@127.0.0.1:5432/lead_desk_test'
+npm test
+npm run build
+git diff --check
+```
+
+The controlled test provider serves scripted responses and shuts down after the tests. It does not serve the manual app on port 3010. If you have the P24 local handoff, its separately running provider on port 3011 replays captured fixture inputs for the manual app. It has limited input coverage and cannot validate arbitrary PDFs, leads, or live model accuracy. The raw captures, local runner, local environment files, and credentials stay outside Git.
 
 ## Campaign workflow
 

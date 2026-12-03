@@ -1,0 +1,8 @@
+[
+  ["Operates water-treatment plants under active municipal concessions", "120", "Canada", "fit"],
+  ["Only supplies filtration hardware. Does not operate plants.", "130", "Canada", "no_fit"],
+  ["Offers water infrastructure solutions", "140", "Canada", "unknown"],
+  ["Operates municipal plants under an active concession", "", "Canada", "unknown"],
+  ["Operates plants under an active municipal concession", "100", "Unspecified", "unknown"],
+  ["Operates plants pending the award of its first concession", "110", "Canada", "no_fit"]
+]
