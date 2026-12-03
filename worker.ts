@@ -16,7 +16,7 @@ async function score(db:PoolClient, meteringPool:Pool, campaign:Campaign, rows:S
   const stage = campaign.status === "company" ? "company" : "title";
   const company = stage === "company";
   const prompt = company ? campaign.company_prompt : campaign.title_prompt;
-  const generated = campaign.rules?.version === 1 && campaign.rules[stage] === prompt;
+  const generated = campaign.rules?.version === 1 && !campaign.rules.sourceOnly && campaign.rules[stage] === prompt;
   const titleRules = company ? null : structuredTitle(campaign.rules,prompt);
   const groups = new Map<string,Group>();
   for (const row of rows) {

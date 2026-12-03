@@ -130,13 +130,14 @@ test("only shared, resolved criteria are removed from the semantic batch prompt"
   assert.equal(unresolvedPrompt(r,"company",edited,[row]),edited);
 });
 
-test("title policy invalidates old title verdicts while keeping company and prompt cache keys", () => {
+test("new prompt and title policies miss old keys while company keys remain reusable", () => {
   const url = (process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
   const model = process.env.LLM_MODEL || "openai/gpt-oss-20b";
   const reasoning = url === "https://api.groq.com/openai/v1" && ["openai/gpt-oss-20b","openai/gpt-oss-120b"].includes(model)
     ? "low" : "default";
   const legacy = (stage:string) => createHash("sha256").update(JSON.stringify(["qualification-v2","owner",stage,url,
     model,reasoning,process.env.MODEL_MAX_OUTPUT_TOKENS || "8192","rubric",["evidence"]])).digest("hex");
-  for (const stage of ["company","preparing"]) assert.equal(cacheKey("owner",stage,"rubric",["evidence"]),legacy(stage));
+  assert.equal(cacheKey("owner","company","rubric",["evidence"]),legacy("company"));
+  assert.notEqual(cacheKey("owner","preparing","rubric",["evidence"]),legacy("preparing"));
   assert.notEqual(cacheKey("owner","title","rubric",["evidence"]),legacy("title"));
 });

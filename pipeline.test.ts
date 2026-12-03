@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { classify, cleanRow, companyEvidence, generatePrompts, outsideHeadcount, postCheck, preprocess, ProviderRateLimit, readCsv, titleEvidence } from "./pipeline.ts";
+import {criteria, evaluateRules} from "./rules.ts";
 
 test("rate limits preserve numeric and HTTP-date retry deadlines and default to a minute", () => {
   const now = Date.now();
@@ -89,10 +90,11 @@ test("model decisions must form a complete mapping, independent of reply order",
     const body = JSON.parse(String(init.body));
     assert.equal(body.model, "openai/gpt-oss-20b");
     assert.equal(body.reasoning_effort, "low");
-    if (JSON.parse(body.messages[1].content).profile) {
+    const input = JSON.parse(body.messages[1].content);
+    if (input.profile || input.passages) {
       assert.equal(body.response_format.type, "json_schema");
       assert.equal(body.response_format.json_schema.strict, true);
-      assert.ok(!JSON.parse(body.messages[1].content).profile.includes("Seller pitch for regression test"));
+      assert.ok(!JSON.stringify(input).includes("Seller pitch for regression test"));
     } else assert.deepEqual(body.response_format.json_schema.schema.required, ["d"]);
     return Response.json({choices:[{message:{content:JSON.stringify(response)}}]});
   });
@@ -123,4 +125,58 @@ test("model decisions must form a complete mapping, independent of reply order",
   await assert.rejects(()=>generatePrompts(profile),/verify the extracted segment/);
   response = {company:"Acme",title:"Labs"};
   await assert.rejects(()=>generatePrompts(profile),/verify the extracted/);
+});
+
+test("generated rules enforce explicit scope and preserve uncovered or conflicting source clauses", async t=>{
+  const old = process.env.LLM_API_KEY;
+  process.env.LLM_API_KEY = "mock";
+  t.after(()=>{if(old===undefined)delete process.env.LLM_API_KEY;else process.env.LLM_API_KEY=old;});
+  const empty = Object.fromEntries(Object.keys(criteria).map(key=>[key,[]]));
+  let response = {...empty,headcount:["50-500"],geography:["United States","Canada"],
+    primary:["Sales Manager","Sales Director","VP of Strategy"]};
+  let calls = 0;
+  t.mock.method(globalThis,"fetch",async ()=>{
+    calls++;
+    return Response.json({choices:[{message:{content:JSON.stringify(response)}}]});
+  });
+  const source="Firm size: 50-500. Headquarters: United States or Canada. Primary buyer: Sales Manager OR Sales Director OR VP of Strategy.";
+  const scopes="Regional, national and global scope modifiers are allowed.";
+  const exact="Authority levels are exact, not minimum levels.";
+  const generated=await generatePrompts(source+" "+exact+" "+scopes);
+  assert.equal(generated.rules?.sourceOnly,undefined);
+  assert.ok(generated.title.includes(scopes) && generated.title.includes(exact));
+  const title = (prompts:typeof generated,Title:string)=>evaluateRules(prompts.rules,"title",prompts.title,{Title});
+  for(const role of ["Regional Sales Manager","National Sales Director","Global Sales Manager","VP of Strategy"]) {
+    assert.equal(title(generated,role),"PASS",role);
+  }
+  assert.equal(title(generated,"VP of Sales"),"REJECT");
+  assert.equal(title(generated,"Director of Strategy"),"REJECT");
+  const restricted=await generatePrompts(source+" Only regional scope modifiers are allowed.");
+  assert.equal(title(restricted,"Regional Sales Manager"),"PASS");
+  assert.equal(title(restricted,"National Sales Director"),"REJECT");
+  assert.equal(title(restricted,"Global Sales Manager"),"REJECT");
+  const none=await generatePrompts(source+" Scope modifiers: none.");
+  assert.equal(title(none,"Global Sales Manager"),"REJECT");
+  assert.equal(title(none,"Sales Manager"),"PASS");
+  const unspecified=await generatePrompts(source);
+  assert.equal(unspecified.rules?.titlePolicy,undefined);
+  assert.doesNotMatch(unspecified.title,/scope modifiers/i);
+
+  response={...response,primary:["Sales Director or higher"]};
+  const minimumSource="Firm size: 50-500. Headquarters: United States or Canada. Primary buyer: Sales Director or higher.";
+  assert.equal(title(await generatePrompts(minimumSource),"VP of Sales"),"PASS");
+  const conflicting=await generatePrompts(minimumSource+" "+exact);
+  assert.equal(conflicting.rules?.sourceOnly,true);
+  assert.equal(title(conflicting,"VP of Sales"),"UNCERTAIN");
+
+  // All model quotes are valid here, but one mandatory field and an exception
+  // are absent. The source remains intact and deterministic scoring defers.
+  response={...response,headcount:[],primary:["Sales Manager","Sales Director","VP of Strategy"]};
+  const custom=source+" Exclude advisors unless they hold an eligible operating role. Reject missing company size. Require a cloud subscription AND payroll integration.";
+  const fallback=await generatePrompts(custom);
+  assert.equal(fallback.rules?.sourceOnly,true);
+  assert.ok(fallback.company.endsWith(custom) && fallback.title.endsWith(custom));
+  assert.equal(title(fallback,"Sales Manager"),"UNCERTAIN");
+  assert.equal(evaluateRules(fallback.rules,"company",fallback.company,{"Company Employee Count":"10"}),"UNCERTAIN");
+  assert.equal(calls,7);
 });

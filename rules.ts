@@ -19,14 +19,15 @@ export const criteria = {
 
 export type Criteria = Record<keyof typeof criteria, string[]>;
 export type Rules = { version: 1; company: string; title: string; criteria: Criteria;
-  titlePolicy?: {preferExplicitCompound?:boolean; headUsesSeniority?:boolean; rejectMissingEvidence?:boolean} };
+  sourceOnly?: true;
+  titlePolicy?: {preferExplicitCompound?:boolean; headUsesSeniority?:boolean; rejectMissingEvidence?:boolean; allowedScopes?:string[]} };
 type Stage = "company" | "title";
 type Decision = "PASS" | "REJECT" | "UNCERTAIN";
 const keys = Object.keys(criteria) as (keyof Criteria)[];
 
 function verified(value: unknown, stage: Stage, prompt: string): value is Rules {
   const r = value as Partial<Rules> | null;
-  return r?.version === 1 && typeof prompt === "string" && prompt === r[stage] &&
+  return r?.version === 1 && !r.sourceOnly && typeof prompt === "string" && prompt === r[stage] &&
     keys.every(k => Array.isArray(r.criteria?.[k]) && r.criteria[k].every(s => typeof s === "string" && !!s.trim()));
 }
 
@@ -158,6 +159,51 @@ function alternatives(values:string[]) {
   });
 }
 
+// Certify only standalone, explicitly labeled declarations. Finding a quote
+// inside a sentence cannot establish its full condition, polarity or scope.
+export function coveredProfile(source:string, extracted:Criteria) {
+  const labels = new Map<string,keyof Criteria>([
+    ["segment","segment"],["firm size","headcount"],["employees","headcount"],["headquarters","geography"],
+    ["location","geography"],["primary buyer","primary"],["primary","primary"],["secondary buyer","secondary"],
+    ["excluded roles","roleExclusions"],["negative signal","negative"],["positive signal","positive"],
+  ]);
+  const declarations = new Map<keyof Criteria,string>();
+  let allowedScopes:string[]|undefined, scopeSource:string|undefined, exactAuthority = false;
+  const clean = (s:string) => s.trim().replace(/\s+/g," ").replace(/[.]$/,"").trim();
+  for (const raw of source.trim().split(/\r?\n+|(?<=[.!?])\s+/)) {
+    const clause = clean(raw);
+    if (!clause || /^Seller: [\p{L}\p{N} &™'-]+$/iu.test(clause)) continue;
+    if (/^Authority levels are exact, not minimum levels$/i.test(clause)) {
+      exactAuthority = true;
+      continue;
+    }
+    const scope = /^(?:only )?([a-z ,]+) scope modifiers? (?:are|is) allowed$/i.exec(clause);
+    const unscoped = /^Scope modifiers: none$/i.test(clause);
+    if (scope || unscoped) {
+      if (allowedScopes) return null;
+      allowedScopes = unscoped ? [] : scope![1].toLowerCase().split(/\s*,\s*(?:and\s+)?|\s+and\s+/);
+      if (allowedScopes.some(value=>!["regional","national","global"].includes(value))) return null;
+      scopeSource = clause;
+      continue;
+    }
+    const declaration = /^([^:]+): (.+)$/.exec(clause);
+    const field = declaration && labels.get(declaration[1].toLowerCase());
+    if (!field || declarations.has(field)) return null;
+    declarations.set(field,declaration[2]);
+  }
+  for (const [field,value] of declarations) {
+    // A list split by the model is equivalent only for the supported OR lists.
+    const normalize = (v:string)=>["primary","secondary","roleExclusions","geography"].includes(field)
+      ? clean(v).replace(/\s+or\s+(?!higher\b)/ig,"; ").replace(/\s*[,;]\s*/g,"; ") : clean(v);
+    if (normalize(value)!==extracted[field].map(normalize).join("; ")) return null;
+  }
+  if (keys.some(field=>extracted[field].length && !declarations.has(field))) return null;
+  const roleRequirements = alternatives([...extracted.primary,...extracted.secondary,...extracted.roleExclusions]);
+  if (roleRequirements.some(value=>!value || exactAuthority && value.minimum)) return null;
+  if (extracted.headcount.length && parts(extracted.headcount).some(value=>!interval(value))) return null;
+  return {scopeSource, exactAuthority, titlePolicy:allowedScopes===undefined ? undefined : {allowedScopes}};
+}
+
 function exactFacet(required: string[], actual: string | undefined, vocabulary: ReadonlyMap<string,string>): Decision {
   if (!required.length) return "PASS";
   const value = vocabulary.get(key(actual ?? ""));
@@ -192,6 +238,7 @@ function titleDecision(c: Criteria, item: LeadRow, policy?:Rules["titlePolicy"],
     if (candidates.some(candidate=>exclusions.some(r=>matches(r,candidate)==="PASS"))) return "REJECT";
     const uncertainExclusion = candidates.some(candidate=>exclusions.some(r=>matches(r,candidate)==="UNCERTAIN"));
     const outcomes = candidates.map(candidate=>{
+      if (candidate.scope && policy?.allowedScopes && !policy.allowedScopes.includes(candidate.scope)) return "REJECT";
       const department = exactFacet(c.department,candidate.department,departments);
       const level = exactFacet(c.seniority,candidate.level,levels);
       const matchingRoles = roles.map(r=>matches(r,candidate));

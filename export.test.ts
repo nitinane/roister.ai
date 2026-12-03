@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {once} from "node:events";
-import {randomUUID} from "node:crypto";
+import {createHash,randomUUID} from "node:crypto";
 import {spawn} from "node:child_process";
 import {readFile} from "node:fs/promises";
 import {createServer} from "node:http";
@@ -10,6 +10,7 @@ import {createInterface} from "node:readline";
 import {fileURLToPath} from "node:url";
 import {resolve} from "node:path";
 import pg from "pg";
+import {parse} from "csv-parse/sync";
 import {criteria} from "./rules.ts";
 
 // Small selectable-text PDF to exercise actual upload, extraction and review.
@@ -47,13 +48,16 @@ test("HTTP upload, qualification and legacy CSV exports preserve rows and consum
   const admin = new pg.Client({connectionString:url.toString()});
   await admin.connect();
   const headers = ["Email","First Name","Title","Company Name","Company Website","Company Size","Company Country","Notes"];
-  const owner = "a".repeat(64);
+  let owner = "a".repeat(64);
   // Optional checkout of the pre-optimization implementation for the identical
   // fixture. The model below supports both response contracts.
   const baseline = process.env.TEST_BASELINE_DIR;
   const project = baseline ? resolve(baseline) : fileURLToPath(new URL(".",import.meta.url));
   const db = new pg.Pool({connectionString:url.toString(), options:`-c search_path=${schema}`});
   const modelRequests: string[] = [];
+  const qaRequests:string[] = [];
+  const capturedReply = JSON.parse(await readFile(new URL("./fixtures/p11-live-criteria.json",import.meta.url),"utf8"));
+  let replayLive = false;
   let inputBytes = 0, outputBytes = 0;
   const mock = createServer(async(req,res)=>{
     let data = "";
@@ -64,7 +68,44 @@ test("HTTP upload, qualification and legacy CSV exports preserve rows and consum
     const stage = payload.profile ? "prepare" : payload.records?.[0]?.attributes?.Title ? "title" : "company";
     modelRequests.push(stage);
     let decisions: unknown = result;
-    if (payload.records) {
+    if (payload.profile?.includes("Fictional QA campaign")) {
+      qaRequests.push(replayLive?"live replay":"paraphrase");
+      decisions = replayLive ? capturedReply : {...Object.fromEntries(Object.keys(criteria).map(k=>[k,[]])),segment:["B2B SaaS companies"]};
+    } else if (payload.passages) {
+      qaRequests.push("grounded recovery");
+      assert.match(payload.validationFailure,/segment.*entry 1.*verbatim source passage/);
+      const find = (text:string) => {
+        const id = Object.keys(payload.passages).find(id=>payload.passages[id].startsWith(text));
+        assert.ok(id,text);
+        return [id];
+      };
+      decisions = {...Object.fromEntries(Object.keys(criteria).map(k=>[k,[]])),
+        segment:find("Sell subscription-based software"), headcount:find("Employee count"),
+        geography:find("Company headquarters"), primary:find("Sales Manager OR Sales Director"),
+        disqualifiers:find("Exclude retailers"), roleExclusions:find("Exclude associate")};
+    } else if (payload.rubric?.includes("Fictional QA campaign")) {
+      const titleStage = payload.rubric.startsWith("For a contact");
+      assert.match(payload.rubric,/Authoritative ICP source/);
+      assert.match(payload.rubric,/between 50 and 500 inclusive/);
+      assert.match(payload.rubric,/United States or Canada/);
+      assert.match(payload.rubric,/Regional, national and global scope modifiers are allowed/);
+      assert.match(payload.rubric,/unless a separate\s+explicitly eligible role is established/);
+      assert.match(payload.rubric,/If a required fact is missing/);
+      qaRequests.push(titleStage?"title":"company");
+      decisions = {d:payload.rows.map(([id,...cells]:[number,...string[]])=>{
+        const get = (name:string) => cells[payload.columns.indexOf(name)-1];
+        if (titleStage) {
+          const title=get("Title");
+          if (!title) return id+"|U";
+          return /^(?:(?:Regional|National|Global) )?(?:Sales Manager|Sales Director|Director of Sales|VP of Strategy)$/.test(title)
+            ? id+"|F|"+title+"|"+title : id+"|M";
+        }
+        const size=get("Company Employee Count"), country=get("Company Country"), description=get("Company Description");
+        if (size && (Number(size)<50||Number(size)>500) ||
+            country && !["United States","Canada"].includes(country) || description?.includes("does not sell software")) return id+"|M";
+        return size && country && description?.startsWith("Subscription ") ? id+"|F|"+description : id+"|U";
+      })};
+    } else if (payload.records) {
       decisions = Object.fromEntries(payload.records.map(({id,attributes}:{id:number;attributes:Record<string,string>})=>
         [id,stage === "title" ? attributes.Title === "Sales Director" ? "fit" : "no_fit" : Number(attributes["Company Size"])>=51 ? attributes["Company Size"] : ""]));
     } else if (payload.rows) decisions = {d:payload.rows.map(([id]:[number])=>id+"|U")};
@@ -167,6 +208,74 @@ test("HTTP upload, qualification and legacy CSV exports preserve rows and consum
     assert.equal((await fetch(base+legacy+"/export")).status,404);
     assert.equal(modelRequests.length,callsBeforeReads);
     assert.deepEqual(modelRequests,baseline ? ["prepare","company","title"] : ["prepare","company"]);
+    if (!baseline) {
+      const [csv,pdf] = await Promise.all([
+        readFile(new URL("./fixtures/roister_test_leads.csv",import.meta.url),"utf8"),
+        readFile(new URL("./fixtures/roister_test_icp.pdf",import.meta.url)),
+      ]);
+      async function qaCampaign(csv:string) {
+        const form = new FormData();
+        form.append("name","QA fictional ICP");
+        form.append("csv",new Blob([csv]),"roister_test_leads.csv");
+        form.append("pdf",new Blob([pdf]),"roister_test_icp.pdf");
+        const upload=await get("/api/campaigns",{method:"POST",body:form});
+        assert.equal(upload.status,201);
+        const api="/api/campaigns/"+(await upload.json()).id;
+        async function wait(status:string) {
+          for (let n=0;n<160;n++) {
+            const state=await (await get(api)).json();
+            assert.notEqual(state.status,"failed",state.error);
+            if(state.status===status)return state;
+            await new Promise(resolve=>setTimeout(resolve,75));
+          }
+          assert.fail("QA campaign did not reach "+status);
+        }
+        const prompts=await wait("review");
+        assert.match(prompts.company_prompt,/50 and 500 inclusive/);
+        assert.match(prompts.title_prompt,/Sales Manager OR Sales Director OR VP of Strategy/);
+        assert.match(prompts.title_prompt,/authority levels are exact, not minimum\s+levels/i);
+        assert.match(prompts.title_prompt,/unless a separate\s+explicitly eligible role is established/);
+      assert.match(prompts.title_prompt,/Regional, national and global scope modifiers are allowed/);
+      const source=(await db.query("select icp_text,rules from campaigns where id=$1",[api.split("/").at(-1)])).rows[0];
+      assert.ok(prompts.company_prompt.endsWith(source.icp_text) && prompts.title_prompt.endsWith(source.icp_text));
+      assert.equal(source.rules.sourceOnly,true);
+        const started=await get(api+"/start",{method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({company_prompt:prompts.company_prompt,title_prompt:prompts.title_prompt})});
+        assert.equal(started.status,200);
+        const complete=await wait("complete");
+        const result=await (await get(api+"/leads")).json();
+        const csvResult=await get(api+"/export");assert.equal(csvResult.status,200);
+        return {counts:complete.counts,leads:result.rows,icpText:source.icp_text,
+          exported:parse<Record<string,string>>(await csvResult.text(),{bom:true,columns:true})};
+      }
+      const exact=await qaCampaign(csv);
+      assert.deepEqual([exact.counts.total,exact.counts.company_no_fit+exact.counts.title_no_fit,
+        exact.counts.company_uncertain+exact.counts.title_uncertain,exact.counts.mismatch,exact.counts.qualified],[18,10,2,6,0]);
+      assert.deepEqual(exact.leads.filter((r:{status:string})=>r.status==="mismatch").map((r:{line:number})=>r.line-1),[1,2,5,6,14,18]);
+      assert.deepEqual(exact.leads.filter((r:{status:string})=>r.status.endsWith("_uncertain")).map((r:{line:number})=>r.line-1),[16,17]);
+      assert.equal(exact.exported.length,0);
+      assert.deepEqual(qaRequests,["paraphrase","grounded recovery","company","title"]);
+      const withMatchingDomains=csv.replace(/^(.+?)@example\.com,([^\r\n]*),https:\/\/([\w.-]+)(\r?)$/gm,"$1@$3,$2,https://$3$4");
+      const aligned=await qaCampaign(withMatchingDomains);
+      assert.equal(aligned.counts.qualified,6);
+      assert.equal(aligned.counts.mismatch,0);
+      assert.deepEqual(aligned.exported.map((r:Record<string,string>)=>r.Email.split("@")[0]),["lead01","lead02","lead05","lead06","lead14","lead18"]);
+      // Same ICP and evidence reuse the generation and all conclusive verdicts.
+      assert.deepEqual(qaRequests,["paraphrase","grounded recovery","company","title","company","title"]);
+      replayLive = true;
+      owner = "b".repeat(64);
+      qaRequests.length = 0;
+      const oldDigest = createHash("sha256").update(JSON.stringify(["qualification-v2",owner,"preparing",env.LLM_BASE_URL,
+        env.LLM_MODEL,"default",process.env.MODEL_MAX_OUTPUT_TOKENS || "8192","",exact.icpText])).digest("hex");
+      await db.query("insert into model_cache(owner,digest,result) values ($1,$2,$3)",
+        [owner,oldDigest,{company:"Old incomplete company prompt",title:"Old incomplete title prompt",rules:null}]);
+      for (let run=0;run<2;run++) {
+        const result = await qaCampaign(withMatchingDomains);
+        assert.deepEqual([result.counts.total,result.counts.company_no_fit+result.counts.title_no_fit,
+          result.counts.company_uncertain+result.counts.title_uncertain,result.exported.length],[18,10,2,6]);
+      }
+      assert.deepEqual(qaRequests,["live replay","company","title","company","title"]);
+    }
     console.log(JSON.stringify({implementation:baseline ? "baseline" : "optimized",modelRequests,inputBytes,outputBytes,
       labeledCompanyMatches:3,labeledTitleMatches:2,qualifiedMatches:1,work:done.usage?.work}));
   } finally {

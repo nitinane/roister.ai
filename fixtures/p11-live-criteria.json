@@ -1,0 +1,16 @@
+{
+  "segment": ["B2B SaaS"],
+  "business": ["Sell subscription-based software to businesses"],
+  "headcount": ["Employee count must be between 50 and 500 inclusive"],
+  "geography": ["Company headquarters must be in the United States or Canada"],
+  "requirements": ["Exclude retailers, consultancies and consumer-only software businesses"],
+  "disqualifiers": ["Exclude retailers, consultancies and consumer-only software businesses"],
+  "positive": [],
+  "negative": [],
+  "primary": ["Sales Manager", "Sales Director", "VP of Strategy"],
+  "secondary": [],
+  "department": [],
+  "seniority": [],
+  "roleRequirements": ["Authority levels are exact, not minimum levels"],
+  "roleExclusions": ["Exclude associate, assistant and deputy roles", "VP of Sales, partnerships and marketing roles do not qualify unless a separate explicitly eligible role is established"]
+}

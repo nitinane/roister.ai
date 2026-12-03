@@ -164,7 +164,11 @@ export async function classify(prompt:string, items:LeadRow[], company = false,
   onDecisions?: (rows:Decision[])=>Promise<void>, facts?:FactDecision,
   onUncertain?: (indices:number[])=>Promise<void>):Promise<Verdict[]> {
   const verdicts:Verdict[] = [];
-  const system = facts ? factSystem : company ? companySystem : titleSystem;
+  const rubricSystem = company ? companySystem : titleSystem;
+  const system = facts ? factSystem : prompt.includes("\n\nAuthoritative ICP source\n")
+    ? rubricSystem.replace("Missing information alone is not a mismatch.",
+      "Use X if the rubric explicitly excludes missing evidence. Otherwise missing information alone is not a mismatch.")
+    : rubricSystem;
   const rubric = facts ? "" : prompt;
   let unknown = 0, invalid = 0;
   async function score(batch:Indexed[], retries:number, malformedRetries = 0):Promise<void> {
