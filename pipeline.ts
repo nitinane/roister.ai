@@ -3,7 +3,7 @@ export { batchLimit, classify, ProviderRateLimit } from "./model.ts";
 import { createInterface } from "node:readline";
 import { parse } from "csv-parse/sync";
 import { parse as parseDomain } from "tldts";
-import {coveredProfile, criteria, employeeDecision, type Criteria, type Rules} from "./rules.ts";
+import {coveredProfile, criteria, employeeDecision, sourceTargets, type Criteria, type Rules} from "./rules.ts";
 
 export type LeadRow = Record<string, string>;
 type ParsedRow = { rowNumber: number; data: LeadRow; error: string | null };
@@ -214,10 +214,19 @@ export async function generatePrompts(icp: string): Promise<{company: string; ti
   }
   const [segment,business,headcount,geography,requirements,disqualifiers,positive,negative,primary,secondary,department,seniority,roleRequirements,roleExclusions] =
     fields.map(k => extractedCriteria[k].join("; "));
-  if (!(segment || business || requirements || headcount || geography) || !(primary || secondary || department || seniority)) {
-    throw new Error("The ICP must identify prospective companies and target buyer roles.");
+  const establishesTarget = (fields:(keyof Criteria)[])=>fields.some(field=>extractedCriteria[field].some(value=>
+    !/^(?:exclude\b|reject\b|avoid\b|ineligible\b|not\b|none\b|unknown\b|n\/a\b)/i.test(value)));
+  const positiveCompany = establishesTarget(["segment","business","headcount","geography","requirements"]);
+  const positiveTitle = establishesTarget(["primary","secondary","department","seniority"]);
+  if (!positiveCompany || !positiveTitle) {
+    const sourcePresence = sourceTargets(source);
+    const missing = [
+      !positiveCompany && !sourcePresence.company && "prospective company requirements",
+      !positiveTitle && !sourcePresence.title && "eligible buyer roles",
+    ].filter(Boolean);
+    if (missing.length) throw new Error(`The ICP must identify ${missing.join(" and ")}. No explicit targets were verified for these fields.`);
   }
-  const coverage = coveredProfile(icp,extractedCriteria);
+  const coverage = positiveCompany && positiveTitle ? coveredProfile(icp,extractedCriteria) : null;
   if (!coverage) {
     const original = icp.trim();
     const authoritative = "\n\nAuthoritative ICP source\n" + original;

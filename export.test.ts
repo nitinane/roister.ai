@@ -58,6 +58,7 @@ test("HTTP upload, qualification and legacy CSV exports preserve rows and consum
   const qaRequests:string[] = [];
   const capturedReply = JSON.parse(await readFile(new URL("./fixtures/p11-live-criteria.json",import.meta.url),"utf8"));
   let replayLive = false;
+  let sparseRecovery = false, seedHistoricalFailure = false;
   let inputBytes = 0, outputBytes = 0;
   const mock = createServer(async(req,res)=>{
     let data = "";
@@ -79,7 +80,9 @@ test("HTTP upload, qualification and legacy CSV exports preserve rows and consum
         assert.ok(id,text);
         return [id];
       };
-      decisions = {...Object.fromEntries(Object.keys(criteria).map(k=>[k,[]])),
+      const empty = Object.fromEntries(Object.keys(criteria).map(k=>[k,[]]));
+      decisions = seedHistoricalFailure ? {...empty,segment:["not-a-source-id"]} :
+        sparseRecovery ? {...empty,disqualifiers:find("Exclude retailers"),roleExclusions:find("Exclude associate")} : {...empty,
         segment:find("Sell subscription-based software"), headcount:find("Employee count"),
         geography:find("Company headquarters"), primary:find("Sales Manager OR Sales Director"),
         disqualifiers:find("Exclude retailers"), roleExclusions:find("Exclude associate")};
@@ -213,7 +216,7 @@ test("HTTP upload, qualification and legacy CSV exports preserve rows and consum
         readFile(new URL("./fixtures/roister_test_leads.csv",import.meta.url),"utf8"),
         readFile(new URL("./fixtures/roister_test_icp.pdf",import.meta.url)),
       ]);
-      async function qaCampaign(csv:string) {
+      async function qaCampaign(csv:string, historicalRetry=false) {
         const form = new FormData();
         form.append("name","QA fictional ICP");
         form.append("csv",new Blob([csv]),"roister_test_leads.csv");
@@ -224,11 +227,23 @@ test("HTTP upload, qualification and legacy CSV exports preserve rows and consum
         async function wait(status:string) {
           for (let n=0;n<160;n++) {
             const state=await (await get(api)).json();
-            assert.notEqual(state.status,"failed",state.error);
             if(state.status===status)return state;
+            assert.notEqual(state.status,"failed",state.error);
             await new Promise(resolve=>setTimeout(resolve,75));
           }
           assert.fail("QA campaign did not reach "+status);
+        }
+        if (historicalRetry) {
+          const failed = await wait("failed");
+          assert.match(failed.error,/Passage recovery failed/);
+          assert.equal(failed.resume_stage,"preparing");
+          assert.equal(failed.counts.total,18);
+          const id=api.split("/").at(-1);
+          await db.query("update campaigns set error=$2 where id=$1",
+            [id,"Could not verify the extracted segment criteria against the uploaded ICP. Retry prompt generation."]);
+          seedHistoricalFailure=false;
+          const retry=await get(api+"/start",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+          assert.equal(retry.status,200);
         }
         const prompts=await wait("review");
         assert.match(prompts.company_prompt,/50 and 500 inclusive/);
@@ -275,6 +290,21 @@ test("HTTP upload, qualification and legacy CSV exports preserve rows and consum
           result.counts.company_uncertain+result.counts.title_uncertain,result.exported.length],[18,10,2,6]);
       }
       assert.deepEqual(qaRequests,["live replay","company","title","company","title"]);
+      replayLive=false;
+      sparseRecovery=true;
+      seedHistoricalFailure=true;
+      owner="c".repeat(64);
+      qaRequests.length=0;
+      const recovered=await qaCampaign(withMatchingDomains,true);
+      assert.deepEqual([recovered.counts.total,recovered.counts.company_no_fit+recovered.counts.title_no_fit,
+        recovered.counts.company_uncertain+recovered.counts.title_uncertain,recovered.exported.length],[18,10,2,6]);
+      assert.deepEqual(qaRequests,["paraphrase","grounded recovery","paraphrase","grounded recovery","company","title"]);
+      owner="d".repeat(64);
+      qaRequests.length=0;
+      const fresh=await qaCampaign(withMatchingDomains);
+      assert.deepEqual([fresh.counts.total,fresh.counts.company_no_fit+fresh.counts.title_no_fit,
+        fresh.counts.company_uncertain+fresh.counts.title_uncertain,fresh.exported.length],[18,10,2,6]);
+      assert.deepEqual(qaRequests,["paraphrase","grounded recovery","company","title"]);
     }
     console.log(JSON.stringify({implementation:baseline ? "baseline" : "optimized",modelRequests,inputBytes,outputBytes,
       labeledCompanyMatches:3,labeledTitleMatches:2,qualifiedMatches:1,work:done.usage?.work}));

@@ -180,3 +180,31 @@ test("generated rules enforce explicit scope and preserve uncovered or conflicti
   assert.equal(evaluateRules(fallback.rules,"company",fallback.company,{"Company Employee Count":"10"}),"UNCERTAIN");
   assert.equal(calls,7);
 });
+
+test("incomplete extraction preserves explicit targets across headings but rejects genuinely missing requirements", async t=>{
+  const old = process.env.LLM_API_KEY;
+  process.env.LLM_API_KEY = "mock";
+  t.after(()=>{if(old===undefined)delete process.env.LLM_API_KEY;else process.env.LLM_API_KEY=old;});
+  const empty = Object.fromEntries(Object.keys(criteria).map(key=>[key,[]]));
+  let calls = 0;
+  t.mock.method(globalThis,"fetch",async ()=>{
+    calls++;
+    return Response.json({choices:[{message:{content:JSON.stringify(empty)}}]});
+  });
+  for (const source of [
+    "Organization eligibility\nProvide payroll software to employers.\nDecision makers\nFinance Director OR VP of Strategy.",
+    "Account fit\nIndustry: Industrial manufacturers\nBuyer roles\nDirector of Sales or Sales Manager.",
+    "Firmographics\nEmployees: 50-500\nTarget contacts\nChief Marketing Officer.",
+  ]) {
+    const prompts=await generatePrompts(source);
+    assert.ok(prompts.company.endsWith(source) && prompts.title.endsWith(source));
+    assert.equal(prompts.rules?.sourceOnly,true);
+    assert.equal(evaluateRules(prompts.rules,"title",prompts.title,{Title:"Sales Manager"}),"UNCERTAIN");
+  }
+  await assert.rejects(()=>generatePrompts("Organization eligibility\nProvide payroll software to employers.\nBuyer roles\nExclude advisors."),
+    /eligible buyer roles/);
+  await assert.rejects(()=>generatePrompts("Company requirements\nIndustry: none\nCompanies must not employ interns.\nDecision makers\nSales Manager."),
+    /prospective company requirements/);
+  await assert.rejects(()=>generatePrompts("Company requirements\nContact requirements"),/company requirements and eligible buyer roles/);
+  assert.equal(calls,6);
+});

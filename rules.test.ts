@@ -135,9 +135,10 @@ test("new prompt and title policies miss old keys while company keys remain reus
   const model = process.env.LLM_MODEL || "openai/gpt-oss-20b";
   const reasoning = url === "https://api.groq.com/openai/v1" && ["openai/gpt-oss-20b","openai/gpt-oss-120b"].includes(model)
     ? "low" : "default";
-  const legacy = (stage:string) => createHash("sha256").update(JSON.stringify(["qualification-v2","owner",stage,url,
+  const legacy = (stage:string,version="qualification-v2") => createHash("sha256").update(JSON.stringify([version,"owner",stage,url,
     model,reasoning,process.env.MODEL_MAX_OUTPUT_TOKENS || "8192","rubric",["evidence"]])).digest("hex");
   assert.equal(cacheKey("owner","company","rubric",["evidence"]),legacy("company"));
   assert.notEqual(cacheKey("owner","preparing","rubric",["evidence"]),legacy("preparing"));
+  assert.notEqual(cacheKey("owner","preparing","rubric",["evidence"]),legacy("preparing","prompts-v3"));
   assert.notEqual(cacheKey("owner","title","rubric",["evidence"]),legacy("title"));
 });

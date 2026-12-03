@@ -8,7 +8,7 @@ export function cacheKey(owner:string, stage:string, prompt:string, evidence:unk
   const endpoint = (process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
   const model = process.env.LLM_MODEL || "openai/gpt-oss-20b";
   const reasoning = endpoint === "https://api.groq.com/openai/v1" && /^openai\/gpt-oss-(20|120)b$/.test(model) ? "low" : "default";
-  const version = stage === "preparing" ? "prompts-v3" : stage === "title" ? "title-v4" : policy;
+  const version = stage === "preparing" ? "prompts-v4" : stage === "title" ? "title-v4" : policy;
   return createHash("sha256").update(JSON.stringify([version,owner,stage,endpoint,model,reasoning,
     process.env.MODEL_MAX_OUTPUT_TOKENS || "8192",prompt,evidence])).digest("hex");
 }

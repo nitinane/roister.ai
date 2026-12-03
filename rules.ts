@@ -159,6 +159,38 @@ function alternatives(values:string[]) {
   });
 }
 
+// An incomplete model summary can still be usable when the original document
+// explicitly identifies its targets. These checks establish presence only;
+// they do not extract restrictions or authorize deterministic scoring.
+export function sourceTargets(source:string) {
+  const companyHeading = /^(?:(?:ideal|target|eligible|prospective)\s+)?(?:compan(?:y|ies)|organi[sz]ations?|employers?|accounts?|businesses|firmographics?)(?:\s+(?:requirements?|criteria|eligibility|fit|profile|targets?))?$/i;
+  const roleHeading = /^(?:(?:primary|secondary|target|eligible|ideal)\s+)?(?:contacts?|buyers?|decision[ -]makers?|job titles?|roles?|buyer roles?|buyer personas?)(?:\s+(?:requirements?|criteria|eligibility|fit|profile|targets?|titles?|roles?))?$/i;
+  const companyDetail = /^(?:industry|sector|business model|firm size|headquarters|employees|employee count|headcount|company size|location):\s*\S/i;
+  const companyStatement = /^(?:sell|provide|offer|operate|manufacture|develop|build|serve)\s+\S|^(?:company|companies|organi[sz]ations?|employers?)\s+.*\b(?:must|are|have|with)\b|^(?:employee count|headquarters)\s+must\b/i;
+  const positive = (text:string) => !/^(?:exclude|reject|avoid|ineligible|none\b|unknown\b|not\b|n\/a\b)/i.test(text);
+  let company = false, title = false, section = "";
+  for (const raw of source.split(/\r?\n/)) {
+    const line = raw.trim().replace(/^(?:[-*•]+\s+|#{1,6}\s+)/u,"");
+    const heading = line.replace(/\s*\([^)]*\)\s*:?$/,"").replace(/:$/,"").trim();
+    if (companyHeading.test(heading)) {section="company";continue;}
+    if (roleHeading.test(heading)) {section="title";continue;}
+    if (/^(?:evidence|exclusions?|decision policy|notes?)\b/i.test(heading)) section="";
+    const labeled = /^([^:]+):\s*(.+)$/.exec(line);
+    if (labeled && companyHeading.test(labeled[1]) && positive(labeled[2])) {
+      const details = labeled[2];
+      if (/\b(?:companies|software|firms|organizations|businesses|retailers|manufacturers|consultancies|providers|employees)\b/i.test(details)) company=true;
+    }
+    const detail = companyDetail.test(line) && labeled && positive(labeled[2]);
+    if (detail || positive(line) && section==="company" && companyStatement.test(line) && !/\bmust not\b/i.test(line)) company=true;
+    const roleText = labeled && roleHeading.test(labeled[1]) ? labeled[2] : section==="title" ? line : "";
+    if (roleText) {
+      const candidate = roleText.split(/[.!?](?:\s|$)/,1)[0].trim();
+      if (positive(candidate) && alternatives([candidate]).every(Boolean)) title=true;
+    }
+  }
+  return {company,title};
+}
+
 // Certify only standalone, explicitly labeled declarations. Finding a quote
 // inside a sentence cannot establish its full condition, polarity or scope.
 export function coveredProfile(source:string, extracted:Criteria) {
