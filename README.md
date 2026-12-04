@@ -6,8 +6,13 @@ Lead Desk qualifies uploaded contacts against an ideal customer profile (ICP). S
 
 ## Demos
 
-- [Lead Desk walkthrough (WebM, 1.4 MB)](docs/demos/Roister_Lead_Desk_Demo.webm)
-- [Technical demo (MP4, 62 MB)](docs/demos/Roister_AI_Technical_Demo.mp4)
+### Lead Desk walkthrough
+
+https://github.com/user-attachments/assets/dd708c73-6989-4099-aff4-c39ef1406794
+
+### Technical demo
+
+https://github.com/user-attachments/assets/d5e57aa8-c94f-4d01-ac15-fcac4549833f
 
 ![Leads view showing company and title decisions](docs/images/lead-results.png)
 
