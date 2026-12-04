@@ -1,4 +1,5 @@
 .env
 .env.*
 docs/images
+docs/demos
 *.test.ts

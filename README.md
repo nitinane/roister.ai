@@ -2,9 +2,12 @@
 
 Lead Desk qualifies uploaded contacts against an ideal customer profile (ICP). Sales teams can review company and buyer requirements, see where each lead passed or stopped, and export qualified contacts in the original CSV column order.
 
-This repository is the engineering assessment submission. It contains the application, schema, regression tests, fictional examples, and reproducible transport benchmark.
-
 [Live application](https://roister-lead-qualification.vercel.app/)
+
+## Demos
+
+- [Lead Desk walkthrough (WebM, 1.4 MB)](docs/demos/Roister_Lead_Desk_Demo.webm)
+- [Technical demo (MP4, 62 MB)](docs/demos/Roister_AI_Technical_Demo.mp4)
 
 ![Leads view showing company and title decisions](docs/images/lead-results.png)
 
@@ -17,7 +20,7 @@ This repository is the engineering assessment submission. It contains the applic
 3. Score company eligibility first, then evaluate contacts at passing companies. Deterministic checks resolve supported geographic, headcount, and role rules. Unresolved semantic criteria use grounded provider scoring. Missing evidence can produce an insufficient-evidence outcome.
 4. Apply the final email-domain check to leads that pass both stages. Inspect outcomes in Overview and Leads, then download the qualified CSV.
 
-## Architecture and operational boundaries
+## Architecture
 
 React and Vite serve the frontend. Node.js and Express handle uploads and campaign reads. PostgreSQL stores campaign rubrics, original leads, verdicts, caches, and the token ledger. Locally the Express process runs the worker. Production uses Vercel functions and a queue, Neon PostgreSQL, and Groq GPT-OSS 20B.
 
@@ -59,7 +62,6 @@ PORT=3010
 `DATABASE_URL` selects PostgreSQL. `LLM_BASE_URL`, `LLM_MODEL`, and `LLM_API_KEY` select the server-side provider. The example key is a dummy value for a compatible loopback provider. `HOST` and `PORT` select the app listener. Keep provider keys out of client configuration and Git.
 
 ```powershell
-npm run db:init
 npm run dev
 ```
 
@@ -71,10 +73,8 @@ Use [the 18-lead CSV](fixtures/roister_test_leads_domain_matched.csv) and [ICP P
 
 ```powershell
 $env:TEST_DATABASE_URL = 'postgres://lead_desk_local@127.0.0.1:5432/lead_desk_test'
-node --test export.test.ts
 npm test
 npm run build
-git diff --check
 ```
 
 The HTTP test starts a temporary application and controlled provider, uploads the sample, reviews and starts the campaign, and verifies cold and warm results and exact CSV bytes. It also exercises retry paths and checks a separate domain-mismatch fixture. To run manually with a configured provider, create a campaign, upload both files, review the generated rubrics, start qualification, and compare Leads and the export with this table.
